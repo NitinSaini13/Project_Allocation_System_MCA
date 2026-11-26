@@ -1,0 +1,68 @@
+
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import Login from "./pages/Login";
+import ResetPassword from "./pages/ResetPassword";
+import ProtectedRoute from "./components/ProtectedRoute";
+import DashboardLayout from "./components/dashboard/DashboardLayout";
+import AdminDashboard from "./pages/dashboards/AdminDashboard";
+import FacultyDashboard from "./pages/dashboards/FacultyDashboard"
+import StudentDashboard from "./pages/dashboards/StudentDashboard";
+import { AuthProvider } from "./context/AuthContext";
+import ForgotPassword from "./pages/ForgotPassword";
+
+import "./App.css";
+
+function App() {
+    return (
+        <BrowserRouter>
+            <AuthProvider>
+                <Routes>
+
+                    {/* Public Routes */}
+                    <Route path="/" element={<Login />} />
+                    <Route path="/reset-password" element={<ResetPassword />} />
+                    <Route path="/forgot-password" element={<ForgotPassword />} />
+
+                    {/* Admin Routes */}
+                    <Route element={<ProtectedRoute allowedRoles={["ADMIN"]} />}>
+                        <Route element={<DashboardLayout />}>
+                            <Route
+                                path="/admin/dashboard"
+                                element={<AdminDashboard />}
+                            />
+                        </Route>
+                    </Route>
+
+                    {/* Faculty Routes */}
+                    <Route element={<ProtectedRoute allowedRoles={["FACULTY"]} />}>
+                        <Route element={<DashboardLayout />}>
+                            <Route
+                                path="/faculty/dashboard"
+                                element={<FacultyDashboard />}
+                            />
+                        </Route>
+                    </Route>
+
+                    {/* Student Routes */}
+                    <Route element={<ProtectedRoute allowedRoles={["STUDENT"]} />}>
+                        <Route element={<DashboardLayout />}>
+                            <Route
+                                path="/student/dashboard"
+                                element={<StudentDashboard />}
+                            />
+                        </Route>
+                    </Route>
+
+                    {/* Unauthorized */}
+                    <Route
+                        path="/unauthorized"
+                        element={<h1>403 - Access Denied</h1>}
+                    />
+
+                </Routes>
+            </AuthProvider>
+        </BrowserRouter>
+    );
+}
+
+export default App;
