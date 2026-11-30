@@ -11,6 +11,7 @@ import { verifyEmailConnection } from "./services/emailService.js";
 import authRoutes from "./routes/authRoutes.js";
 import protectedRoutes from "./routes/protectedRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
+import allocationRoutes from "./routes/allocationRoutes.js";
 
 const app = express();
 console.log("Loaded CLIENT_URL:", process.env.CLIENT_URL);
@@ -37,6 +38,7 @@ app.use("/api/auth", authRoutes);
 // Protected routes
 app.use("/api/protected", protectedRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/allocations", allocationRoutes);
 
 // Test route
 app.get("/", (req, res) => {

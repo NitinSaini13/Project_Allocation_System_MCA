@@ -7,6 +7,8 @@ import DashboardLayout from "./components/dashboard/DashboardLayout";
 import AdminDashboard from "./pages/dashboards/AdminDashboard";
 import FacultyDashboard from "./pages/dashboards/FacultyDashboard"
 import StudentDashboard from "./pages/dashboards/StudentDashboard";
+import FacultyProjectAssignment from "./pages/allocations/FacultyProjectAssignment";
+import AllocationLedger from "./pages/allocations/AllocationLedger";
 import { AuthProvider } from "./context/AuthContext";
 import ForgotPassword from "./pages/ForgotPassword";
 
@@ -30,6 +32,10 @@ function App() {
                                 path="/admin/dashboard"
                                 element={<AdminDashboard />}
                             />
+                            <Route
+                                path="/admin/allocations"
+                                element={<AllocationLedger />}
+                            />
                         </Route>
                     </Route>
 
@@ -39,6 +45,14 @@ function App() {
                             <Route
                                 path="/faculty/dashboard"
                                 element={<FacultyDashboard />}
+                            />
+                            <Route
+                                path="/faculty/assignments"
+                                element={<FacultyProjectAssignment />}
+                            />
+                            <Route
+                                path="/faculty/history"
+                                element={<AllocationLedger />}
                             />
                         </Route>
                     </Route>
