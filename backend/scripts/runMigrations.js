@@ -1,0 +1,48 @@
+import "../config/env.js";
+import fs from "fs/promises";
+import path from "path";
+import { fileURLToPath } from "url";
+import mysql from "mysql2/promise";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const runMigrations = async () => {
+    const dbName = process.env.DB_NAME || "projectallocationDB";
+    const useSsl =
+        process.env.DB_SSL === "true" ||
+        (process.env.DB_HOST &&
+            process.env.DB_HOST !== "localhost" &&
+            process.env.DB_HOST !== "127.0.0.1");
+
+    let connection;
+    try {
+        connection = await mysql.createConnection({
+            host: process.env.DB_HOST,
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            port: Number(process.env.DB_PORT) || 3306,
+            ssl: useSsl ? { minVersion: "TLSv1.2", rejectUnauthorized: true } : undefined,
+            multipleStatements: true
+        });
+
+        await connection.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
+        await connection.query(`USE \`${dbName}\``);
+
+        const sqlPath = path.resolve(__dirname, "../db/migrations/001_init_schema.sql");
+        const sql = await fs.readFile(sqlPath, "utf8");
+
+        await connection.query(sql);
+
+        const [tables] = await connection.query("SHOW TABLES");
+        const tableNames = tables.map((row) => Object.values(row)[0]);
+        console.log(`Migration succeeded on '${dbName}'. Tables (${tableNames.length}):`);
+        console.log(tableNames.join(", "));
+    } catch (error) {
+        console.error("Migration failed:", error.message);
+        process.exitCode = 1;
+    } finally {
+        if (connection) await connection.end();
+    }
+};
+
+runMigrations();
