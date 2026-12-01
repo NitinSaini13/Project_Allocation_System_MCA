@@ -14,7 +14,9 @@ const db = mysql.createPool({
     database: process.env.DB_NAME,
     port: Number(process.env.DB_PORT) || 3306,
 
-    ssl: useSsl ? { minVersion: "TLSv1.2", rejectUnauthorized: true } : undefined,
+    ssl: useSsl
+        ? { minVersion: "TLSv1.2", rejectUnauthorized: true }
+        : undefined,
 
     waitForConnections: true,
     connectionLimit: 10,
@@ -24,11 +26,18 @@ const db = mysql.createPool({
 const connectDB = async () => {
     try {
         const connection = await db.getConnection();
+
+        const [rows] = await connection.query(
+            "SELECT VERSION() AS version"
+        );
+
         console.log("MySQL Database Connected Successfully!");
+        console.log("MySQL Version:", rows[0].version);
+
         connection.release();
     } catch (error) {
         console.error("MySQL Connection Failed:", error.message);
-        process.exit(1);
+        throw error;
     }
 };
 
