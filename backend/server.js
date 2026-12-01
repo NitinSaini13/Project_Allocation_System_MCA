@@ -1,4 +1,3 @@
-
 import "./config/env.js";
 
 import express from "express";
@@ -7,20 +6,22 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 
 import { connectDB } from "./config/db.js";
+
 import { verifyEmailConnection } from "./services/emailService.js";
 import authRoutes from "./routes/authRoutes.js";
 import protectedRoutes from "./routes/protectedRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import allocationRoutes from "./routes/allocationRoutes.js";
+import alumniRoutes from "./routes/alumniRoutes.js";
 
 const app = express();
+
 console.log("Loaded CLIENT_URL:", process.env.CLIENT_URL);
 
 // Security middleware
 app.use(helmet());
 
 // CORS configuration
-
 app.use(cors({
     origin: process.env.CLIENT_URL,
     credentials: true,
@@ -39,6 +40,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/protected", protectedRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/allocations", allocationRoutes);
+app.use("/api/alumni", alumniRoutes);
 
 // Test route
 app.get("/", (req, res) => {

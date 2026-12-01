@@ -15,6 +15,7 @@ import FacultyProjectAssignment from "./pages/allocations/FacultyProjectAssignme
 import AllocationLedger from "./pages/allocations/AllocationLedger";
 
 import AlumniDashboard from "./components/alumni/AlumniDashboard";
+import AlumniDirectory from "./components/alumni/AlumniDirectory";
 
 import { AuthProvider } from "./context/AuthContext";
 
@@ -37,6 +38,7 @@ function App() {
                             <Route path="/admin/dashboard" element={<AdminDashboard />} />
                             <Route path="/admin/allocations" element={<AllocationLedger />} />
                             <Route path="/admin/alumni" element={<AlumniDashboard />} />
+                            <Route path="/admin/alumni/directory" element={<AlumniDirectory />} />
                         </Route>
                     </Route>
 
