@@ -6,6 +6,9 @@ function AlumniDirectory() {
     const [search, setSearch] = useState("");
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [sendingId, setSendingId] = useState(null);
+
+    const [durations, setDurations] = useState({});
 
     const [showForm, setShowForm] = useState(false);
     const [editingId, setEditingId] = useState(null);
@@ -18,9 +21,18 @@ function AlumniDirectory() {
         designation: ""
     };
 
+    const durationOptions = [
+        { value: 24, label: "24 Hours" },
+        { value: 48, label: "2 Days" },
+        { value: 72, label: "3 Days" },
+        { value: 120, label: "5 Days" },
+        { value: 168, label: "7 Days" },
+        { value: 360, label: "15 Days" }
+    ];
+
     const [form, setForm] = useState(initialForm);
 
-    // Fetch alumni from database
+    // Fetch alumni
     const fetchAlumni = async () => {
         try {
             setLoading(true);
@@ -31,6 +43,7 @@ function AlumniDirectory() {
             });
 
             setAlumni(response.data.alumni || []);
+
         } catch (err) {
             setError(
                 err.response?.data?.message ||
@@ -103,7 +116,7 @@ function AlumniDirectory() {
             setForm(initialForm);
             setEditingId(null);
 
-            fetchAlumni();
+            await fetchAlumni();
 
         } catch (err) {
             alert(
@@ -126,13 +139,52 @@ function AlumniDirectory() {
 
             alert("Alumni deleted successfully!");
 
-            fetchAlumni();
+            await fetchAlumni();
 
         } catch (err) {
             alert(
                 err.response?.data?.message ||
                 "Unable to delete alumni."
             );
+        }
+    };
+
+    // Send or Resend Invitation
+    const handleSendInvitation = async (item) => {
+        const durationHours = Number(durations[item.id] || 48);
+
+        const selectedDuration = durationOptions.find(
+            option => option.value === durationHours
+        );
+
+        const confirmSend = window.confirm(
+            `Send invitation to ${item.name}?\n\nValidity: ${selectedDuration.label}\n\nResending will generate a fresh invitation link.`
+        );
+
+        if (!confirmSend) return;
+
+        try {
+            setSendingId(item.id);
+
+            const response = await api.post(
+                `/alumni/${item.id}/invite`,
+                { durationHours }
+            );
+
+            alert(
+                response.data.message ||
+                "Invitation sent successfully!"
+            );
+
+            await fetchAlumni();
+
+        } catch (err) {
+            alert(
+                err.response?.data?.message ||
+                "Unable to send invitation."
+            );
+        } finally {
+            setSendingId(null);
         }
     };
 
@@ -293,7 +345,7 @@ function AlumniDirectory() {
                     cellPadding="14"
                     style={{
                         borderCollapse: "collapse",
-                        minWidth: "850px"
+                        minWidth: "1250px"
                     }}
                 >
 
@@ -307,7 +359,8 @@ function AlumniDirectory() {
                             <th>Graduation Year</th>
                             <th>Company</th>
                             <th>Designation</th>
-                            <th>Status</th>
+                            <th>Invitation Status</th>
+                            <th>Validity</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -316,13 +369,13 @@ function AlumniDirectory() {
 
                         {loading ? (
                             <tr>
-                                <td colSpan="7" style={{ textAlign: "center" }}>
+                                <td colSpan="8" style={{ textAlign: "center" }}>
                                     Loading alumni...
                                 </td>
                             </tr>
                         ) : error ? (
                             <tr>
-                                <td colSpan="7" style={{
+                                <td colSpan="8" style={{
                                     textAlign: "center",
                                     color: "red"
                                 }}>
@@ -331,7 +384,7 @@ function AlumniDirectory() {
                             </tr>
                         ) : alumni.length === 0 ? (
                             <tr>
-                                <td colSpan="7" style={{ textAlign: "center" }}>
+                                <td colSpan="8" style={{ textAlign: "center" }}>
                                     No alumni found.
                                 </td>
                             </tr>
@@ -344,15 +397,77 @@ function AlumniDirectory() {
                                     }}
                                 >
                                     <td>{item.name}</td>
+
                                     <td>{item.email}</td>
+
                                     <td>{item.graduation_year || "-"}</td>
+
                                     <td>{item.company || "-"}</td>
+
                                     <td>{item.designation || "-"}</td>
+
                                     <td>
-                                        {item.invitation_status || "NOT_INVITED"}
+                                        <span style={{
+                                            padding: "5px 9px",
+                                            borderRadius: "5px",
+                                            background:
+                                                item.invitation_status === "INVITATION_SENT"
+                                                    ? "#dcfce7"
+                                                    : "#f3f4f6",
+                                            color:
+                                                item.invitation_status === "INVITATION_SENT"
+                                                    ? "#15803d"
+                                                    : "#374151"
+                                        }}>
+                                            {item.invitation_status || "NOT_INVITED"}
+                                        </span>
+                                    </td>
+
+                                    {/* Invitation Duration */}
+                                    <td>
+                                        <select
+                                            value={durations[item.id] || 48}
+                                            onChange={(e) => setDurations({
+                                                ...durations,
+                                                [item.id]: Number(e.target.value)
+                                            })}
+                                            style={{
+                                                padding: "8px",
+                                                border: "1px solid #ddd",
+                                                borderRadius: "6px",
+                                                cursor: "pointer"
+                                            }}
+                                        >
+                                            {durationOptions.map(option => (
+                                                <option
+                                                    key={option.value}
+                                                    value={option.value}
+                                                >
+                                                    {option.label}
+                                                </option>
+                                            ))}
+                                        </select>
                                     </td>
 
                                     <td>
+
+                                        <button
+                                            onClick={() => handleSendInvitation(item)}
+                                            disabled={sendingId === item.id}
+                                            style={{
+                                                ...buttonStyle,
+                                                background: "#16a34a",
+                                                color: "white",
+                                                opacity: sendingId === item.id ? 0.6 : 1
+                                            }}
+                                        >
+                                            {sendingId === item.id
+                                                ? "Sending..."
+                                                : item.invitation_status === "INVITATION_SENT"
+                                                    ? "Resend Invite"
+                                                    : "Send Invite"}
+                                        </button>
+
                                         <button
                                             onClick={() => handleEdit(item)}
                                             style={{
@@ -373,6 +488,7 @@ function AlumniDirectory() {
                                         >
                                             Delete
                                         </button>
+
                                     </td>
                                 </tr>
                             ))

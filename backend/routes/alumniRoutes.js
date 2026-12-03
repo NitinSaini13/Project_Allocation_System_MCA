@@ -4,7 +4,11 @@ import {
     fetchAlumni,
     createAlumni,
     editAlumni,
-    removeAlumni
+    removeAlumni,
+    sendAlumniInvitation,
+    verifyAlumniInvitation,
+    getAlumniProjectLookups,
+    submitAlumniProjectIdea
 } from "../controllers/alumniController.js";
 
 import {
@@ -16,7 +20,30 @@ import { doubleCsrfProtection } from "../middleware/csrfMiddleware.js";
 
 const router = express.Router();
 
-// View and search alumni
+// PUBLIC ROUTES — Alumni invitation flow
+
+// Verify invitation token
+router.get(
+    "/invitation/verify",
+    verifyAlumniInvitation
+);
+
+// Fetch Category, SDG and Domain dropdown options
+router.get(
+    "/invitation/lookups",
+    getAlumniProjectLookups
+);
+
+// Submit project idea using invitation token
+router.post(
+    "/invitation/:token/submit",
+    submitAlumniProjectIdea
+);
+
+
+// ADMIN ROUTES
+
+// Get all alumni
 router.get(
     "/",
     authenticateUser,
@@ -33,7 +60,7 @@ router.post(
     createAlumni
 );
 
-// Edit alumni
+// Update alumni
 router.put(
     "/:id",
     authenticateUser,
@@ -49,6 +76,15 @@ router.delete(
     authorizeRoles("ADMIN"),
     doubleCsrfProtection,
     removeAlumni
+);
+
+// Send or resend invitation
+router.post(
+    "/:id/invite",
+    authenticateUser,
+    authorizeRoles("ADMIN"),
+    doubleCsrfProtection,
+    sendAlumniInvitation
 );
 
 export default router;
