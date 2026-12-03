@@ -1,16 +1,24 @@
-
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+
 import Login from "./pages/Login";
 import ResetPassword from "./pages/ResetPassword";
+import ForgotPassword from "./pages/ForgotPassword";
+
 import ProtectedRoute from "./components/ProtectedRoute";
 import DashboardLayout from "./components/dashboard/DashboardLayout";
+
 import AdminDashboard from "./pages/dashboards/AdminDashboard";
-import FacultyDashboard from "./pages/dashboards/FacultyDashboard"
+import FacultyDashboard from "./pages/dashboards/FacultyDashboard";
 import StudentDashboard from "./pages/dashboards/StudentDashboard";
+
 import FacultyProjectAssignment from "./pages/allocations/FacultyProjectAssignment";
 import AllocationLedger from "./pages/allocations/AllocationLedger";
+
+import ProjectManagement from "./pages/project-ideas/ProjectManagement";
+import StudentMarketplace from "./pages/project-ideas/StudentMarketplace";
+import ProjectDetails from "./pages/project-ideas/ProjectDetails";
+
 import { AuthProvider } from "./context/AuthContext";
-import ForgotPassword from "./pages/ForgotPassword";
 
 import "./App.css";
 
@@ -32,9 +40,22 @@ function App() {
                                 path="/admin/dashboard"
                                 element={<AdminDashboard />}
                             />
+
+                            {/* Person 4 - Allocation */}
                             <Route
                                 path="/admin/allocations"
                                 element={<AllocationLedger />}
+                            />
+
+                            {/* Person 3 - Project Ideas */}
+                            <Route
+                                path="/admin/projects"
+                                element={<ProjectManagement role="ADMIN" />}
+                            />
+
+                            <Route
+                                path="/admin/projects/:id"
+                                element={<ProjectDetails />}
                             />
                         </Route>
                     </Route>
@@ -46,13 +67,27 @@ function App() {
                                 path="/faculty/dashboard"
                                 element={<FacultyDashboard />}
                             />
+
+                            {/* Person 4 - Allocation */}
                             <Route
                                 path="/faculty/assignments"
                                 element={<FacultyProjectAssignment />}
                             />
+
                             <Route
                                 path="/faculty/history"
                                 element={<AllocationLedger />}
+                            />
+
+                            {/* Person 3 - Project Ideas */}
+                            <Route
+                                path="/faculty/projects"
+                                element={<ProjectManagement role="FACULTY" />}
+                            />
+
+                            <Route
+                                path="/faculty/projects/:id"
+                                element={<ProjectDetails />}
                             />
                         </Route>
                     </Route>
@@ -63,6 +98,17 @@ function App() {
                             <Route
                                 path="/student/dashboard"
                                 element={<StudentDashboard />}
+                            />
+
+                            {/* Person 3 - Student Marketplace */}
+                            <Route
+                                path="/student/projects"
+                                element={<StudentMarketplace />}
+                            />
+
+                            <Route
+                                path="/student/projects/:id"
+                                element={<ProjectDetails />}
                             />
                         </Route>
                     </Route>

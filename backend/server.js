@@ -1,4 +1,3 @@
-
 import "./config/env.js";
 
 import express from "express";
@@ -12,15 +11,16 @@ import authRoutes from "./routes/authRoutes.js";
 import protectedRoutes from "./routes/protectedRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import allocationRoutes from "./routes/allocationRoutes.js";
+import projectRoutes from "./routes/projectRoutes.js";
 
 const app = express();
+
 console.log("Loaded CLIENT_URL:", process.env.CLIENT_URL);
 
 // Security middleware
 app.use(helmet());
 
 // CORS configuration
-
 app.use(cors({
     origin: process.env.CLIENT_URL,
     credentials: true,
@@ -38,7 +38,12 @@ app.use("/api/auth", authRoutes);
 // Protected routes
 app.use("/api/protected", protectedRoutes);
 app.use("/api/users", userRoutes);
+
+// Allocation routes - Person 4
 app.use("/api/allocations", allocationRoutes);
+
+// Project Ideas routes - Person 3 (Mayank)
+app.use("/api/projects", projectRoutes);
 
 // Test route
 app.get("/", (req, res) => {
