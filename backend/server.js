@@ -13,6 +13,7 @@ import protectedRoutes from "./routes/protectedRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import allocationRoutes from "./routes/allocationRoutes.js";
 import alumniRoutes from "./routes/alumniRoutes.js";
+import projectRoutes from "./routes/projectRoutes.js";
 
 const app = express();
 
@@ -39,8 +40,13 @@ app.use("/api/auth", authRoutes);
 // Protected routes
 app.use("/api/protected", protectedRoutes);
 app.use("/api/users", userRoutes);
+
+// Allocation routes - Person 4
 app.use("/api/allocations", allocationRoutes);
 app.use("/api/alumni", alumniRoutes);
+
+// Project Ideas routes - Person 3 (Mayank)
+app.use("/api/projects", projectRoutes);
 
 // Test route
 app.get("/", (req, res) => {
