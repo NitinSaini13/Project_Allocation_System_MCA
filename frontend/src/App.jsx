@@ -14,6 +14,11 @@ import StudentDashboard from "./pages/dashboards/StudentDashboard";
 import FacultyProjectAssignment from "./pages/allocations/FacultyProjectAssignment";
 import AllocationLedger from "./pages/allocations/AllocationLedger";
 
+import AlumniDashboard from "./components/alumni/AlumniDashboard";
+import AlumniDirectory from "./components/alumni/AlumniDirectory";
+
+import AlumniInvitationPage from "./pages/alumni/AlumniInvitationPage";
+
 import ProjectManagement from "./pages/project-ideas/ProjectManagement";
 import StudentMarketplace from "./pages/project-ideas/StudentMarketplace";
 import ProjectDetails from "./pages/project-ideas/ProjectDetails";
@@ -33,21 +38,20 @@ function App() {
                     <Route path="/reset-password" element={<ResetPassword />} />
                     <Route path="/forgot-password" element={<ForgotPassword />} />
 
+                    {/* Alumni Public Invitation Route */}
+                    <Route
+                        path="/alumni/invitation"
+                        element={<AlumniInvitationPage />}
+                    />
+
                     {/* Admin Routes */}
                     <Route element={<ProtectedRoute allowedRoles={["ADMIN"]} />}>
                         <Route element={<DashboardLayout />}>
-                            <Route
-                                path="/admin/dashboard"
-                                element={<AdminDashboard />}
-                            />
+                            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+                            <Route path="/admin/allocations" element={<AllocationLedger />} />
+                            <Route path="/admin/alumni" element={<AlumniDashboard />} />
+                            <Route path="/admin/alumni/directory" element={<AlumniDirectory />} />
 
-                            {/* Person 4 - Allocation */}
-                            <Route
-                                path="/admin/allocations"
-                                element={<AllocationLedger />}
-                            />
-
-                            {/* Person 3 - Project Ideas */}
                             <Route
                                 path="/admin/projects"
                                 element={<ProjectManagement role="ADMIN" />}
@@ -63,23 +67,10 @@ function App() {
                     {/* Faculty Routes */}
                     <Route element={<ProtectedRoute allowedRoles={["FACULTY"]} />}>
                         <Route element={<DashboardLayout />}>
-                            <Route
-                                path="/faculty/dashboard"
-                                element={<FacultyDashboard />}
-                            />
+                            <Route path="/faculty/dashboard" element={<FacultyDashboard />} />
+                            <Route path="/faculty/assignments" element={<FacultyProjectAssignment />} />
+                            <Route path="/faculty/history" element={<AllocationLedger />} />
 
-                            {/* Person 4 - Allocation */}
-                            <Route
-                                path="/faculty/assignments"
-                                element={<FacultyProjectAssignment />}
-                            />
-
-                            <Route
-                                path="/faculty/history"
-                                element={<AllocationLedger />}
-                            />
-
-                            {/* Person 3 - Project Ideas */}
                             <Route
                                 path="/faculty/projects"
                                 element={<ProjectManagement role="FACULTY" />}
@@ -95,12 +86,8 @@ function App() {
                     {/* Student Routes */}
                     <Route element={<ProtectedRoute allowedRoles={["STUDENT"]} />}>
                         <Route element={<DashboardLayout />}>
-                            <Route
-                                path="/student/dashboard"
-                                element={<StudentDashboard />}
-                            />
+                            <Route path="/student/dashboard" element={<StudentDashboard />} />
 
-                            {/* Person 3 - Student Marketplace */}
                             <Route
                                 path="/student/projects"
                                 element={<StudentMarketplace />}
