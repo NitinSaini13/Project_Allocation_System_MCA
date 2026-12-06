@@ -18,6 +18,9 @@ import ProjectManagement from "./pages/project-ideas/ProjectManagement";
 import StudentMarketplace from "./pages/project-ideas/StudentMarketplace";
 import ProjectDetails from "./pages/project-ideas/ProjectDetails";
 
+import StudentConcerns from "./pages/student/concerns/StudentConcerns";
+import FacultyConcerns from "./pages/faculty/concerns/FacultyConcerns";
+
 import { AuthProvider } from "./context/AuthContext";
 
 import "./App.css";
@@ -89,6 +92,12 @@ function App() {
                                 path="/faculty/projects/:id"
                                 element={<ProjectDetails />}
                             />
+
+                            {/* Person 5 - Student Concerns & Reassignment */}
+                            <Route
+                                path="/faculty/concerns"
+                                element={<FacultyConcerns />}
+                            />
                         </Route>
                     </Route>
 
@@ -109,6 +118,12 @@ function App() {
                             <Route
                                 path="/student/projects/:id"
                                 element={<ProjectDetails />}
+                            />
+
+                            {/* Person 5 - Raise a Concern */}
+                            <Route
+                                path="/student/concerns"
+                                element={<StudentConcerns />}
                             />
                         </Route>
                     </Route>
