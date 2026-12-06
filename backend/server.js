@@ -6,11 +6,13 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 
 import { connectDB } from "./config/db.js";
+
 import { verifyEmailConnection } from "./services/emailService.js";
 import authRoutes from "./routes/authRoutes.js";
 import protectedRoutes from "./routes/protectedRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import allocationRoutes from "./routes/allocationRoutes.js";
+import alumniRoutes from "./routes/alumniRoutes.js";
 import projectRoutes from "./routes/projectRoutes.js";
 import concernRoutes from "./routes/concernRoutes.js";
 
@@ -42,6 +44,7 @@ app.use("/api/users", userRoutes);
 
 // Allocation routes - Person 4
 app.use("/api/allocations", allocationRoutes);
+app.use("/api/alumni", alumniRoutes);
 
 // Project Ideas routes - Person 3 (Mayank)
 app.use("/api/projects", projectRoutes);
