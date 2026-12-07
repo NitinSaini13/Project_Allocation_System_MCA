@@ -33,6 +33,22 @@ const runMigrations = async () => {
 
         await connection.query(sql);
 
+        const [membershipIndex] = await connection.query(
+            `SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = ? AND table_name = 'team_members' AND index_name = 'uq_team_members_student' LIMIT 1`,
+            [dbName]
+        );
+        if (!membershipIndex.length) {
+            const [duplicates] = await connection.query(
+                `SELECT student_id FROM team_members GROUP BY student_id HAVING COUNT(*) > 1 LIMIT 1`
+            );
+            if (duplicates.length) {
+                throw new Error("Cannot enforce one team per student: team_members contains duplicate student memberships. Resolve duplicates and rerun migrations.");
+            }
+            const migrationPath = path.resolve(__dirname, "../db/migrations/002_one_team_per_student.sql");
+            await connection.query(await fs.readFile(migrationPath, "utf8"));
+        }
+
         const [tables] = await connection.query("SHOW TABLES");
         const tableNames = tables.map((row) => Object.values(row)[0]);
         console.log(`Migration succeeded on '${dbName}'. Tables (${tableNames.length}):`);
