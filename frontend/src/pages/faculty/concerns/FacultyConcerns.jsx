@@ -4,6 +4,7 @@ import {
     ArrowLeftRight,
     CheckCircle2,
     Clock,
+    Download,
     Eye,
     MessageSquare,
     Paperclip,
@@ -13,12 +14,15 @@ import {
     XCircle,
 } from "lucide-react";
 import {
+    downloadConcernAttachment,
+    exportConcernsExcel,
     getConcerns,
     getConcernStats,
     reassignProject,
     reviewConcern,
 } from "../../../services/concernService";
 import { getProjects } from "../../../services/projectService";
+import formatStatusLabel from "../../../utils/formatLabel";
 
 const CATEGORY_LABELS = {
     INTEREST_MISMATCH: "Interest Mismatch",
@@ -183,11 +187,12 @@ function FacultyConcerns() {
             setLoadingProjects(true);
             const res = await getProjects({
                 approval_status: "APPROVED",
-                availability_status: "AVAILABLE",
-                limit: 50,
+                limit: 100,
             });
             const list = (res.data || []).filter(
-                (p) => Number(p.id) !== Number(concern.projectId)
+                (p) =>
+                    Number(p.id) !== Number(concern.projectId) &&
+                    (p.availability_status === "AVAILABLE" || Boolean(p.allow_multiple_teams))
             );
             setAvailableProjects(list);
         } catch (err) {
@@ -276,15 +281,31 @@ function FacultyConcerns() {
                     </p>
                 </div>
 
-                {stats.avgResponseHours !== null &&
-                    stats.avgResponseHours !== undefined && (
-                        <div className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 shadow-xs">
-                            Avg Resolution Time:{" "}
-                            <span className="font-bold text-slate-900">
-                                {stats.avgResponseHours} hrs
-                            </span>
-                        </div>
-                    )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                    {stats.avgResponseHours !== null &&
+                        stats.avgResponseHours !== undefined && (
+                            <div className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 shadow-xs">
+                                Avg Resolution Time:{" "}
+                                <span className="font-bold text-slate-900">
+                                    {stats.avgResponseHours} hrs
+                                </span>
+                            </div>
+                        )}
+                    <button
+                        type="button"
+                        onClick={() =>
+                            exportConcernsExcel({
+                                search: search || undefined,
+                                category: categoryFilter || undefined,
+                                status: statusFilter || undefined,
+                            }).catch(() => setError("Unable to export concerns."))
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+                    >
+                        <Download size={14} />
+                        Export Requests
+                    </button>
+                </div>
             </div>
 
             {error && (
@@ -448,7 +469,7 @@ function FacultyConcerns() {
                                                     }`}
                                                 >
                                                     {CATEGORY_LABELS[concern.category] ||
-                                                        concern.category}
+                                                        formatStatusLabel(concern.category)}
                                                 </span>
                                             </td>
                                             <td className="px-4 py-3 text-xs text-slate-500">
@@ -461,7 +482,7 @@ function FacultyConcerns() {
                                                     }`}
                                                 >
                                                     {STATUS_LABELS[concern.status] ||
-                                                        concern.status}
+                                                        formatStatusLabel(concern.status)}
                                                 </span>
                                             </td>
                                             <td className="px-4 py-3">
@@ -604,7 +625,7 @@ function FacultyConcerns() {
                                     }`}
                                 >
                                     {CATEGORY_LABELS[detailConcern.category] ||
-                                        detailConcern.category}
+                                        formatStatusLabel(detailConcern.category)}
                                 </span>
                                 <span
                                     className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
@@ -612,7 +633,7 @@ function FacultyConcerns() {
                                     }`}
                                 >
                                     {STATUS_LABELS[detailConcern.status] ||
-                                        detailConcern.status}
+                                        formatStatusLabel(detailConcern.status)}
                                 </span>
                             </div>
 
@@ -635,9 +656,27 @@ function FacultyConcerns() {
                             </div>
 
                             {detailConcern.attachmentUrl && (
-                                <div className="flex items-center gap-2 text-xs text-slate-600">
-                                    <Paperclip size={13} />
-                                    <span>Attachment: {detailConcern.attachmentUrl}</span>
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                                    <span className="flex items-center gap-2 truncate">
+                                        <Paperclip size={13} className="shrink-0 text-[#23418F]" />
+                                        <span className="truncate font-medium">
+                                            {detailConcern.attachmentUrl.split("/").pop()}
+                                        </span>
+                                    </span>
+                                    {!detailConcern.attachmentUrl.startsWith("attachment://") && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                downloadConcernAttachment(
+                                                    detailConcern.id,
+                                                    detailConcern.attachmentUrl.split("/").pop()
+                                                )
+                                            }
+                                            className="font-semibold text-[#0A4FD8] hover:underline"
+                                        >
+                                            Download
+                                        </button>
+                                    )}
                                 </div>
                             )}
 

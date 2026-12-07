@@ -4,7 +4,7 @@
 //   project_ideas: id BIGINT, project_code, title VARCHAR(200), description,
 //     contributor_type ENUM('ALUMNI','FACULTY','ADMIN'), alumni_id, faculty_id,
 //     category_id/sdg_id/domain_id -> lookup_tags.id,
-//     difficulty ENUM('INTERMEDIATE','ADVANCED'),
+//     difficulty ENUM('EASY','INTERMEDIATE','ADVANCED'),
 //     approval_status ENUM('PENDING_REVIEW','APPROVED','REJECTED'),
 //     availability_status ENUM('AVAILABLE','FACULTY_ASSIGNED','SELECTED'),
 //     allow_multiple_teams BOOLEAN, created_at
@@ -83,7 +83,7 @@ const PROJECT_FROM = `
 // ---------------------------------------------------------------------------
 
 const CONTRIBUTOR_TYPES = ["ADMIN", "FACULTY", "ALUMNI"];
-const DIFFICULTIES = ["INTERMEDIATE", "ADVANCED"];
+const DIFFICULTIES = ["EASY", "INTERMEDIATE", "ADVANCED"];
 const APPROVAL_STATUSES = ["PENDING_REVIEW", "APPROVED", "REJECTED"];
 const AVAILABILITY_STATUSES = ["AVAILABLE", "FACULTY_ASSIGNED", "SELECTED"];
 
@@ -117,12 +117,59 @@ const normalizeTags = (tags) => {
     return result;
 };
 
+const resolveOrCreateDomainId = async (connection, domainId, customDomain) => {
+    const cleanCustom = customDomain ? String(customDomain).trim().slice(0, 100) : "";
+    if (cleanCustom && (domainId === "OTHER" || !domainId)) {
+        const baseCode = cleanCustom
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "")
+            .slice(0, 26) || "CUSTOM";
+
+        const [existing] = await connection.execute(
+            `SELECT id, is_active FROM lookup_tags
+             WHERE tag_type = 'DOMAIN' AND (LOWER(label) = LOWER(?) OR code = ?)
+             LIMIT 1`,
+            [cleanCustom, baseCode]
+        );
+        if (existing.length > 0) {
+            if (!existing[0].is_active) {
+                await connection.execute(
+                    `UPDATE lookup_tags SET is_active = TRUE WHERE id = ?`,
+                    [existing[0].id]
+                );
+            }
+            return existing[0].id;
+        }
+
+        const uniqueSuffix = Date.now().toString(36).slice(-4).toUpperCase();
+        const [codeConflict] = await connection.execute(
+            `SELECT id FROM lookup_tags WHERE tag_type = 'DOMAIN' AND code = ? LIMIT 1`,
+            [baseCode]
+        );
+        const finalCode = codeConflict.length > 0
+            ? `${baseCode.slice(0, 25)}_${uniqueSuffix}`.slice(0, 32)
+            : baseCode;
+
+        const [ins] = await connection.execute(
+            `INSERT INTO lookup_tags (tag_type, code, label, is_active)
+             VALUES ('DOMAIN', ?, ?, TRUE)`,
+            [finalCode, cleanCustom]
+        );
+        return ins.insertId;
+    }
+
+    if (!isPositiveInt(domainId)) throw new Error("A valid domain_id is required.");
+    return Number(domainId);
+};
+
 const validateProjectPayload = ({
     title,
     description,
     category_id,
     sdg_id,
     domain_id,
+    custom_domain,
     difficulty,
     contributor_type,
 }) => {
@@ -133,7 +180,10 @@ const validateProjectPayload = ({
     if (!description || !String(description).trim()) throw new Error("Description is required.");
     if (!isPositiveInt(category_id)) throw new Error("A valid category_id is required.");
     if (!isPositiveInt(sdg_id)) throw new Error("A valid sdg_id is required.");
-    if (!isPositiveInt(domain_id)) throw new Error("A valid domain_id is required.");
+    const hasCustomDomain = Boolean(custom_domain && String(custom_domain).trim());
+    if (!isPositiveInt(domain_id) && !hasCustomDomain) {
+        throw new Error("A valid domain or custom domain is required.");
+    }
     if (!DIFFICULTIES.includes(difficulty)) throw new Error("Invalid difficulty.");
     if (contributor_type && !CONTRIBUTOR_TYPES.includes(contributor_type)) {
         throw new Error("Invalid contributor_type.");
@@ -220,9 +270,14 @@ const insertProject = async (payload, contributor) => {
     try {
         await connection.beginTransaction();
 
+        const resolvedDomainId = await resolveOrCreateDomainId(
+            connection,
+            payload.domain_id,
+            payload.custom_domain
+        );
         const projectCode = await generateProjectCode(connection);
         const allowMultipleTeams =
-            payload.allow_multiple_teams ?? payload.multi_team_eligible ?? true;
+            payload.allow_multiple_teams ?? payload.multi_team_eligible ?? false;
 
         const [result] = await connection.execute(
             `INSERT INTO project_ideas
@@ -240,7 +295,7 @@ const insertProject = async (payload, contributor) => {
                 contributor.facultyId ?? null,
                 Number(payload.category_id),
                 Number(payload.sdg_id),
-                Number(payload.domain_id),
+                resolvedDomainId,
                 payload.difficulty,
                 allowMultipleTeams ? 1 : 0,
             ]
@@ -302,11 +357,14 @@ export const createProjectForAlumni = async (payload) => {
         throw new Error("Invalid alumni_id.");
     }
 
-    return insertProject(payload, {
-        type: "ALUMNI",
-        facultyId: null,
-        alumniId: Number(payload.alumni_id),
-    });
+    return insertProject(
+        { ...payload, allow_multiple_teams: false, multi_team_eligible: false },
+        {
+            type: "ALUMNI",
+            facultyId: null,
+            alumniId: Number(payload.alumni_id),
+        }
+    );
 };
 
 // ---------------------------------------------------------------------------
@@ -318,6 +376,7 @@ export const listProjects = async ({
     sdg_id,
     domain_id,
     difficulty,
+    contributor_type,
     approval_status,
     availability_status,
     role,
@@ -364,6 +423,11 @@ export const listProjects = async ({
         params.push(difficulty);
     }
 
+    if (contributor_type && CONTRIBUTOR_TYPES.includes(contributor_type)) {
+        where.push("p.contributor_type = ?");
+        params.push(contributor_type);
+    }
+
     if (search && String(search).trim()) {
         where.push("(p.title LIKE ? OR p.project_code LIKE ?)");
         const term = `%${String(search).trim()}%`;
@@ -372,22 +436,23 @@ export const listProjects = async ({
 
     const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
 
-    const [countRows] = await db.execute(
-        `SELECT COUNT(*) AS total
-         FROM project_ideas p
-         ${whereSql}`,
-        params
-    );
+    const [[countRows], [rows]] = await Promise.all([
+        db.execute(
+            `SELECT COUNT(*) AS total
+             FROM project_ideas p
+             ${whereSql}`,
+            params
+        ),
+        db.execute(
+            `SELECT ${PROJECT_SELECT}
+             ${PROJECT_FROM}
+             ${whereSql}
+             ORDER BY p.created_at DESC, p.id DESC
+             LIMIT ${safeLimit} OFFSET ${offset}`,
+            params
+        )
+    ]);
     const total = countRows[0].total;
-
-    const [rows] = await db.execute(
-        `SELECT ${PROJECT_SELECT}
-         ${PROJECT_FROM}
-         ${whereSql}
-         ORDER BY p.created_at DESC, p.id DESC
-         LIMIT ${safeLimit} OFFSET ${offset}`,
-        params
-    );
 
     const data = await shapeProjects(rows);
 
@@ -464,6 +529,12 @@ export const updateProject = async (id, payload, user) => {
     try {
         await connection.beginTransaction();
 
+        const resolvedDomainId = await resolveOrCreateDomainId(
+            connection,
+            payload.domain_id,
+            payload.custom_domain
+        );
+
         await connection.execute(
             `UPDATE project_ideas
              SET title = ?,
@@ -479,7 +550,7 @@ export const updateProject = async (id, payload, user) => {
                 String(payload.description).trim(),
                 Number(payload.category_id),
                 Number(payload.sdg_id),
-                Number(payload.domain_id),
+                resolvedDomainId,
                 payload.difficulty,
                 allowMultipleTeams ? 1 : 0,
                 Number(id),
@@ -601,6 +672,34 @@ export const updateAvailability = async (projectId, availabilityStatus) => {
          SET availability_status = ?
          WHERE id = ?`,
         [availabilityStatus, Number(projectId)]
+    );
+
+    return getProjectById(projectId);
+};
+
+// Multi-team eligibility toggle (ADMIN / FACULTY via Project Ideas directory).
+export const updateMultiTeamEligibility = async (projectId, allowMultipleTeams) => {
+    if (!isPositiveInt(projectId)) throw new Error("Invalid project id.");
+    if (typeof allowMultipleTeams !== "boolean") {
+        throw new Error("allow_multiple_teams must be a boolean.");
+    }
+
+    const [existing] = await db.execute(
+        `SELECT id FROM project_ideas WHERE id = ? LIMIT 1`,
+        [Number(projectId)]
+    );
+
+    if (existing.length === 0) {
+        const error = new Error("Project not found.");
+        error.statusCode = 404;
+        throw error;
+    }
+
+    await db.execute(
+        `UPDATE project_ideas
+         SET allow_multiple_teams = ?
+         WHERE id = ?`,
+        [allowMultipleTeams ? 1 : 0, Number(projectId)]
     );
 
     return getProjectById(projectId);

@@ -15,155 +15,151 @@ export const getAdminDashboardAnalytics = async ({ batch = "" } = {}) => {
     const batchWhereAlloc = cleanBatch ? " AND pa.batch = ?" : "";
     const batchParamsAlloc = cleanBatch ? [cleanBatch] : [];
 
-    // 1. User counts
-    const [studentCounts] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN u.account_status = 'ACTIVE' THEN 1 ELSE 0 END) AS active,
-            SUM(CASE WHEN u.account_status = 'PENDING_ACTIVATION' THEN 1 ELSE 0 END) AS pending
-         FROM users u
-         LEFT JOIN student_profiles sp ON sp.user_id = u.id
-         WHERE u.role = 'STUDENT' ${batchWhereStudents}`,
-        batchParamsStudents
-    );
-
-    const [facultyCounts] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN account_status = 'ACTIVE' THEN 1 ELSE 0 END) AS active
-         FROM users
-         WHERE role = 'FACULTY'`
-    );
-
-    const [alumniCounts] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN invitation_status = 'NOT_INVITED' THEN 1 ELSE 0 END) AS notInvited,
-            SUM(CASE WHEN invitation_status = 'INVITATION_SENT' THEN 1 ELSE 0 END) AS invitationSent,
-            SUM(CASE WHEN invitation_status = 'LINK_OPENED' THEN 1 ELSE 0 END) AS linkOpened,
-            SUM(CASE WHEN invitation_status = 'IDEA_SUBMITTED' THEN 1 ELSE 0 END) AS ideaSubmitted
-         FROM alumni`
-    );
-
-    // 2. Project Ideas summary
-    const [projectCounts] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN approval_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved,
-            SUM(CASE WHEN approval_status = 'PENDING_REVIEW' THEN 1 ELSE 0 END) AS pendingReview,
-            SUM(CASE WHEN approval_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,
-            SUM(CASE WHEN approval_status = 'APPROVED' AND availability_status = 'AVAILABLE' THEN 1 ELSE 0 END) AS available
-         FROM project_ideas`
-    );
-
-    // 3. Project Allocations summary & breakdowns
-    const [allocationCounts] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN pa.status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pendingApproval,
-            SUM(CASE WHEN pa.status = 'ASSIGNED' THEN 1 ELSE 0 END) AS assigned,
-            SUM(CASE WHEN pa.status = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
-            SUM(CASE WHEN pa.status = 'CHANGED' THEN 1 ELSE 0 END) AS changed,
-            SUM(CASE WHEN pa.status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
-            ROUND(AVG(pa.progress_percent), 1) AS avgProgress
-         FROM project_allocations pa
-         WHERE 1 = 1 ${batchWhereAlloc}`,
-        batchParamsAlloc
-    );
-
-    const [allocationByType] = await db.execute(
-        `SELECT
-            pa.allocation_type AS type,
-            COUNT(*) AS count
-         FROM project_allocations pa
-         WHERE 1 = 1 ${batchWhereAlloc}
-         GROUP BY pa.allocation_type`,
-        batchParamsAlloc
-    );
-
-    // 4. Project Ideas by Domain
-    const [projectsByDomain] = await db.execute(
-        `SELECT
-            COALESCE(lt.label, 'Unassigned') AS domain,
-            COUNT(*) AS count
-         FROM project_ideas pi
-         LEFT JOIN lookup_tags lt ON lt.id = pi.domain_id
-         GROUP BY lt.label
-         ORDER BY count DESC`
-    );
-
-    // 5. Faculty Supervision Load
-    const [facultyLoad] = await db.execute(
-        `SELECT
-            u.id,
-            u.name,
-            u.email,
-            COALESCE(fp.designation, 'Faculty') AS designation,
-            COALESCE(fp.max_supervision_limit, 10) AS maxLimit,
-            COUNT(CASE WHEN pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS') THEN 1 END) AS activeAllocations,
-            COUNT(CASE WHEN pa.status = 'COMPLETED' THEN 1 END) AS completedAllocations
-         FROM users u
-         LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
-         LEFT JOIN project_allocations pa ON pa.faculty_id = u.id ${cleanBatch ? "AND pa.batch = ?" : ""}
-         WHERE u.role = 'FACULTY' AND u.account_status = 'ACTIVE'
-         GROUP BY u.id, u.name, u.email, fp.designation, fp.max_supervision_limit
-         ORDER BY activeAllocations DESC, u.name ASC`,
-        cleanBatch ? [cleanBatch] : []
-    );
-
-    // 6. Student Concerns breakdown
-    const [concernCounts] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN status IN ('PENDING_REVIEW', 'UNDER_DISCUSSION') THEN 1 ELSE 0 END) AS openCount,
-            SUM(CASE WHEN status = 'PENDING_REVIEW' THEN 1 ELSE 0 END) AS pendingReview,
-            SUM(CASE WHEN status = 'UNDER_DISCUSSION' THEN 1 ELSE 0 END) AS underDiscussion,
-            SUM(CASE WHEN status = 'APPROVED' THEN 1 ELSE 0 END) AS approved,
-            SUM(CASE WHEN status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected
-         FROM student_concerns`
-    );
-
-    const [concernsByCategory] = await db.execute(
-        `SELECT category, COUNT(*) AS count
-         FROM student_concerns
-         GROUP BY category
-         ORDER BY count DESC`
-    );
-
-    // 7. Distinct batches for filter dropdowns
-    const [batchRows] = await db.execute(
-        `SELECT DISTINCT batch FROM student_profiles WHERE batch IS NOT NULL AND batch <> ''
-         UNION
-         SELECT DISTINCT batch FROM project_allocations WHERE batch IS NOT NULL AND batch <> ''
-         ORDER BY batch DESC`
-    );
-
-    // 8. Recent Allocations
-    const [recentAllocations] = await db.execute(
-        `SELECT
-            pa.id,
-            pa.allocation_code,
-            pa.target_type,
-            pa.allocation_type,
-            pa.status,
-            pa.progress_percent,
-            pa.batch,
-            DATE_FORMAT(pa.assigned_date, '%Y-%m-%d') AS assigned_date,
-            pi.title AS project_title,
-            f.name AS faculty_name,
-            COALESCE(t.team_name, s.name) AS target_name
-         FROM project_allocations pa
-         JOIN project_ideas pi ON pi.id = pa.project_id
-         JOIN users f ON f.id = pa.faculty_id
-         LEFT JOIN teams t ON t.id = pa.team_id
-         LEFT JOIN users s ON s.id = pa.student_id
-         WHERE 1 = 1 ${batchWhereAlloc}
-         ORDER BY pa.created_at DESC, pa.id DESC
-         LIMIT 8`,
-        batchParamsAlloc
-    );
-
-    const settings = await getSystemSettings();
+    const [
+        [studentCounts],
+        [facultyCounts],
+        [alumniCounts],
+        [projectCounts],
+        [allocationCounts],
+        [allocationByType],
+        [projectsByDomain],
+        [facultyLoad],
+        [concernCounts],
+        [concernsByCategory],
+        [batchRows],
+        [recentAllocations],
+        settings
+    ] = await Promise.all([
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN u.account_status = 'ACTIVE' THEN 1 ELSE 0 END) AS active,
+                SUM(CASE WHEN u.account_status = 'PENDING_ACTIVATION' THEN 1 ELSE 0 END) AS pending
+             FROM users u
+             LEFT JOIN student_profiles sp ON sp.user_id = u.id
+             WHERE u.role = 'STUDENT' ${batchWhereStudents}`,
+            batchParamsStudents
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN account_status = 'ACTIVE' THEN 1 ELSE 0 END) AS active
+             FROM users
+             WHERE role = 'FACULTY'`
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN invitation_status = 'NOT_INVITED' THEN 1 ELSE 0 END) AS notInvited,
+                SUM(CASE WHEN invitation_status = 'INVITATION_SENT' THEN 1 ELSE 0 END) AS invitationSent,
+                SUM(CASE WHEN invitation_status = 'LINK_OPENED' THEN 1 ELSE 0 END) AS linkOpened,
+                SUM(CASE WHEN invitation_status = 'IDEA_SUBMITTED' THEN 1 ELSE 0 END) AS ideaSubmitted
+             FROM alumni`
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN approval_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved,
+                SUM(CASE WHEN approval_status = 'PENDING_REVIEW' THEN 1 ELSE 0 END) AS pendingReview,
+                SUM(CASE WHEN approval_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,
+                SUM(CASE WHEN approval_status = 'APPROVED' AND availability_status = 'AVAILABLE' THEN 1 ELSE 0 END) AS available
+             FROM project_ideas`
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN pa.status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pendingApproval,
+                SUM(CASE WHEN pa.status = 'ASSIGNED' THEN 1 ELSE 0 END) AS assigned,
+                SUM(CASE WHEN pa.status = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+                SUM(CASE WHEN pa.status = 'CHANGED' THEN 1 ELSE 0 END) AS changed,
+                SUM(CASE WHEN pa.status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
+                ROUND(AVG(pa.progress_percent), 1) AS avgProgress
+             FROM project_allocations pa
+             WHERE 1 = 1 ${batchWhereAlloc}`,
+            batchParamsAlloc
+        ),
+        db.execute(
+            `SELECT
+                pa.allocation_type AS type,
+                COUNT(*) AS count
+             FROM project_allocations pa
+             WHERE 1 = 1 ${batchWhereAlloc}
+             GROUP BY pa.allocation_type`,
+            batchParamsAlloc
+        ),
+        db.execute(
+            `SELECT
+                COALESCE(lt.label, 'Unassigned') AS domain,
+                COUNT(*) AS count
+             FROM project_ideas pi
+             LEFT JOIN lookup_tags lt ON lt.id = pi.domain_id
+             GROUP BY lt.label
+             ORDER BY count DESC`
+        ),
+        db.execute(
+            `SELECT
+                u.id,
+                u.name,
+                u.email,
+                COALESCE(fp.designation, 'Faculty') AS designation,
+                COALESCE(fp.max_supervision_limit, 10) AS maxLimit,
+                COUNT(CASE WHEN pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS') THEN 1 END) AS activeAllocations,
+                COUNT(CASE WHEN pa.status = 'COMPLETED' THEN 1 END) AS completedAllocations
+             FROM users u
+             LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+             LEFT JOIN project_allocations pa ON pa.faculty_id = u.id ${cleanBatch ? "AND pa.batch = ?" : ""}
+             WHERE u.role = 'FACULTY' AND u.account_status = 'ACTIVE'
+             GROUP BY u.id, u.name, u.email, fp.designation, fp.max_supervision_limit
+             ORDER BY activeAllocations DESC, u.name ASC`,
+            cleanBatch ? [cleanBatch] : []
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status IN ('PENDING_REVIEW', 'UNDER_DISCUSSION') THEN 1 ELSE 0 END) AS openCount,
+                SUM(CASE WHEN status = 'PENDING_REVIEW' THEN 1 ELSE 0 END) AS pendingReview,
+                SUM(CASE WHEN status = 'UNDER_DISCUSSION' THEN 1 ELSE 0 END) AS underDiscussion,
+                SUM(CASE WHEN status = 'APPROVED' THEN 1 ELSE 0 END) AS approved,
+                SUM(CASE WHEN status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected
+             FROM student_concerns`
+        ),
+        db.execute(
+            `SELECT category, COUNT(*) AS count
+             FROM student_concerns
+             GROUP BY category
+             ORDER BY count DESC`
+        ),
+        db.execute(
+            `SELECT DISTINCT batch FROM student_profiles WHERE batch IS NOT NULL AND batch <> ''
+             UNION
+             SELECT DISTINCT batch FROM project_allocations WHERE batch IS NOT NULL AND batch <> ''
+             ORDER BY batch DESC`
+        ),
+        db.execute(
+            `SELECT
+                pa.id,
+                pa.allocation_code,
+                pa.target_type,
+                pa.allocation_type,
+                pa.status,
+                pa.progress_percent,
+                pa.batch,
+                DATE_FORMAT(pa.assigned_date, '%Y-%m-%d') AS assigned_date,
+                pi.title AS project_title,
+                f.name AS faculty_name,
+                COALESCE(t.team_name, s.name) AS target_name
+             FROM project_allocations pa
+             JOIN project_ideas pi ON pi.id = pa.project_id
+             LEFT JOIN users f ON f.id = pa.faculty_id
+             LEFT JOIN teams t ON t.id = pa.team_id
+             LEFT JOIN users s ON s.id = pa.student_id
+             WHERE 1 = 1 ${batchWhereAlloc}
+             ORDER BY pa.created_at DESC, pa.id DESC
+             LIMIT 8`,
+            batchParamsAlloc
+        ),
+        getSystemSettings()
+    ]);
 
     const totalStudents = Number(studentCounts[0]?.total || 0);
     const activeAllocCount =
@@ -256,72 +252,76 @@ export const getAdminDashboardAnalytics = async ({ batch = "" } = {}) => {
  * Compute Faculty-specific supervision analytics.
  */
 export const getFacultyDashboardAnalytics = async (facultyUserId) => {
-    const [profileRows] = await db.execute(
-        `SELECT
-            u.id,
-            u.name,
-            u.email,
-            COALESCE(fp.designation, 'Faculty') AS designation,
-            COALESCE(fp.room_no, '') AS room_no,
-            COALESCE(fp.max_supervision_limit, 10) AS max_supervision_limit
-         FROM users u
-         LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
-         WHERE u.id = ?
-         LIMIT 1`,
-        [facultyUserId]
-    );
-
-    const [allocRows] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pendingApproval,
-            SUM(CASE WHEN status = 'ASSIGNED' THEN 1 ELSE 0 END) AS assigned,
-            SUM(CASE WHEN status = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
-            SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
-            ROUND(AVG(progress_percent), 1) AS avgProgress
-         FROM project_allocations
-         WHERE faculty_id = ?`,
-        [facultyUserId]
-    );
-
-    const [concernRows] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN status IN ('PENDING_REVIEW', 'UNDER_DISCUSSION') THEN 1 ELSE 0 END) AS openCount
-         FROM student_concerns
-         WHERE faculty_id = ?`,
-        [facultyUserId]
-    );
-
-    const [myIdeasRows] = await db.execute(
-        `SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN approval_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved
-         FROM project_ideas
-         WHERE faculty_id = ?`,
-        [facultyUserId]
-    );
-
-    const [recentAllocations] = await db.execute(
-        `SELECT
-            pa.id,
-            pa.allocation_code,
-            pa.target_type,
-            pa.status,
-            pa.progress_percent,
-            pa.batch,
-            DATE_FORMAT(pa.assigned_date, '%Y-%m-%d') AS assigned_date,
-            pi.title AS project_title,
-            COALESCE(t.team_name, s.name) AS target_name
-         FROM project_allocations pa
-         JOIN project_ideas pi ON pi.id = pa.project_id
-         LEFT JOIN teams t ON t.id = pa.team_id
-         LEFT JOIN users s ON s.id = pa.student_id
-         WHERE pa.faculty_id = ?
-         ORDER BY pa.created_at DESC, pa.id DESC
-         LIMIT 8`,
-        [facultyUserId]
-    );
+    const [
+        [profileRows],
+        [allocRows],
+        [concernRows],
+        [myIdeasRows],
+        [recentAllocations]
+    ] = await Promise.all([
+        db.execute(
+            `SELECT
+                u.id,
+                u.name,
+                u.email,
+                COALESCE(fp.designation, 'Faculty') AS designation,
+                COALESCE(fp.room_no, '') AS room_no,
+                COALESCE(fp.max_supervision_limit, 10) AS max_supervision_limit
+             FROM users u
+             LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+             WHERE u.id = ?
+             LIMIT 1`,
+            [facultyUserId]
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pendingApproval,
+                SUM(CASE WHEN status = 'ASSIGNED' THEN 1 ELSE 0 END) AS assigned,
+                SUM(CASE WHEN status = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+                SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
+                ROUND(AVG(progress_percent), 1) AS avgProgress
+             FROM project_allocations
+             WHERE faculty_id = ?`,
+            [facultyUserId]
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status IN ('PENDING_REVIEW', 'UNDER_DISCUSSION') THEN 1 ELSE 0 END) AS openCount
+             FROM student_concerns
+             WHERE faculty_id = ?`,
+            [facultyUserId]
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN approval_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved
+             FROM project_ideas
+             WHERE faculty_id = ?`,
+            [facultyUserId]
+        ),
+        db.execute(
+            `SELECT
+                pa.id,
+                pa.allocation_code,
+                pa.target_type,
+                pa.status,
+                pa.progress_percent,
+                pa.batch,
+                DATE_FORMAT(pa.assigned_date, '%Y-%m-%d') AS assigned_date,
+                pi.title AS project_title,
+                COALESCE(t.team_name, s.name) AS target_name
+             FROM project_allocations pa
+             JOIN project_ideas pi ON pi.id = pa.project_id
+             LEFT JOIN teams t ON t.id = pa.team_id
+             LEFT JOIN users s ON s.id = pa.student_id
+             WHERE pa.faculty_id = ?
+             ORDER BY pa.created_at DESC, pa.id DESC
+             LIMIT 8`,
+            [facultyUserId]
+        )
+    ]);
 
     const activeCount =
         Number(allocRows[0]?.pendingApproval || 0) +
@@ -377,7 +377,7 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
             DATE_FORMAT(pa.deadline_date, '%Y-%m-%d') AS deadline_date
          FROM project_allocations pa
          JOIN project_ideas pi ON pi.id = pa.project_id
-         JOIN users f ON f.id = pa.faculty_id
+         LEFT JOIN users f ON f.id = pa.faculty_id
          LEFT JOIN teams t ON t.id = pa.team_id
          LEFT JOIN users s ON s.id = pa.student_id
          ${batchWhere}
@@ -397,14 +397,14 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
             DATE_FORMAT(sc.submitted_at, '%Y-%m-%d %H:%i') AS submitted_at
          FROM student_concerns sc
          JOIN users s ON s.id = sc.student_id
-         JOIN users f ON f.id = sc.faculty_id
+         LEFT JOIN users f ON f.id = sc.faculty_id
          JOIN project_allocations pa ON pa.id = sc.allocation_id
          JOIN project_ideas pi ON pi.id = pa.project_id
          ORDER BY sc.submitted_at DESC`
     );
 
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = "ProjectHub — MCA Department";
+    workbook.creator = "Project Allocation System — MCA Department";
     workbook.created = new Date();
 
     // Sheet 1: Department Summary
@@ -447,7 +447,12 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
         { header: "Deadline", key: "deadline_date", width: 14 }
     ];
     allocSheet.getRow(1).font = { bold: true };
-    allocSheet.addRows(allocations);
+    allocSheet.addRows(
+        allocations.map((row) => ({
+            ...row,
+            faculty_name: row.faculty_name || "No faculty assigned"
+        }))
+    );
 
     // Sheet 3: Faculty Load
     const facultySheet = workbook.addWorksheet("Faculty Supervision Load");
@@ -476,7 +481,12 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
         { header: "Submitted At", key: "submitted_at", width: 18 }
     ];
     concernsSheet.getRow(1).font = { bold: true };
-    concernsSheet.addRows(concerns);
+    concernsSheet.addRows(
+        concerns.map((row) => ({
+            ...row,
+            faculty_name: row.faculty_name || "No faculty assigned"
+        }))
+    );
 
     return workbook;
 };

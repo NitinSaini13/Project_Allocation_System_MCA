@@ -1,9 +1,14 @@
 // Student Concerns & Project Reassignment — HTTP controllers.
 // Response convention: { success, message, ... } with proper status codes.
 
+import path from "path";
+import fs from "fs";
+import ExcelJS from "exceljs";
+import { CONCERN_UPLOAD_DIR } from "../middleware/uploadMiddleware.js";
 import {
     submitConcern,
     listConcerns,
+    listConcernsForExport,
     getConcernById,
     reviewConcern,
     reassignProject,
@@ -66,13 +71,19 @@ export const handleSubmitConcern = async (req, res) => {
             });
         }
 
+        const uploadedAttachmentUrl = req.file
+            ? `/uploads/concerns/${req.file.filename}`
+            : attachmentUrl
+                ? String(attachmentUrl).trim()
+                : null;
+
         const concern = await submitConcern({
             studentUserId: req.user.id,
             allocationId: Number(allocationId),
             category,
             reasonSummary: String(reasonSummary).trim(),
             detailedExplanation: String(detailedExplanation).trim(),
-            attachmentUrl: attachmentUrl ? String(attachmentUrl).trim() : null,
+            attachmentUrl: uploadedAttachmentUrl,
         });
 
         return res.status(201).json({
@@ -205,5 +216,108 @@ export const handleReassignProject = async (req, res) => {
         });
     } catch (error) {
         return handleError(res, error, "Unable to reassign project.");
+    }
+};
+
+// GET /api/concerns/export — Export concerns ledger to Excel
+export const handleExportConcerns = async (req, res) => {
+    try {
+        const concerns = await listConcernsForExport(
+            {
+                search: req.query.search,
+                status: req.query.status,
+                category: req.query.category,
+            },
+            req.user
+        );
+
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = "Project Allocation System — MCA Department";
+        workbook.created = new Date();
+
+        const sheet = workbook.addWorksheet("Student Concerns");
+        sheet.columns = [
+            { header: "Concern ID", key: "id", width: 12 },
+            { header: "Allocation Code", key: "allocationCode", width: 18 },
+            { header: "Student Name", key: "studentName", width: 22 },
+            { header: "College ID", key: "collegeId", width: 16 },
+            { header: "Batch", key: "batch", width: 12 },
+            { header: "Project Code", key: "projectCode", width: 16 },
+            { header: "Project Title", key: "projectTitle", width: 32 },
+            { header: "Supervisor", key: "facultyName", width: 22 },
+            { header: "Category", key: "category", width: 20 },
+            { header: "Reason Summary", key: "reasonSummary", width: 32 },
+            { header: "Detailed Explanation", key: "detailedExplanation", width: 44 },
+            { header: "Status", key: "status", width: 18 },
+            { header: "Submitted At", key: "submittedAt", width: 20 },
+            { header: "Resolved At", key: "resolvedAt", width: 20 },
+        ];
+        sheet.getRow(1).font = { bold: true };
+
+        for (const item of concerns) {
+            sheet.addRow({
+                id: item.id,
+                allocationCode: item.allocationCode || "",
+                studentName: item.studentName || "",
+                collegeId: item.collegeId || "",
+                batch: item.batch || "",
+                projectCode: item.projectCode || "",
+                projectTitle: item.projectTitle || "",
+                facultyName: item.facultyName || "",
+                category: item.category || "",
+                reasonSummary: item.reasonSummary || "",
+                detailedExplanation: item.detailedExplanation || "",
+                status: item.status || "",
+                submittedAt: item.submittedAt
+                    ? new Date(item.submittedAt).toISOString().slice(0, 19).replace("T", " ")
+                    : "",
+                resolvedAt: item.resolvedAt
+                    ? new Date(item.resolvedAt).toISOString().slice(0, 19).replace("T", " ")
+                    : "",
+            });
+        }
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        res.setHeader(
+            "Content-Type",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        res.setHeader(
+            "Content-Disposition",
+            "attachment; filename=\"student-concerns-export.xlsx\""
+        );
+        return res.status(200).send(Buffer.from(buffer));
+    } catch (error) {
+        return handleError(res, error, "Unable to export concerns.");
+    }
+};
+
+// GET /api/concerns/:id/attachment — Authenticated attachment download
+export const handleDownloadConcernAttachment = async (req, res) => {
+    try {
+        const concern = await getConcernById(Number(req.params.id), req.user);
+        if (!concern.attachmentUrl) {
+            return res.status(404).json({
+                success: false,
+                message: "No supporting document attached to this concern.",
+            });
+        }
+
+        if (/^https?:\/\//i.test(concern.attachmentUrl)) {
+            return res.redirect(concern.attachmentUrl);
+        }
+
+        const safeFileName = path.basename(concern.attachmentUrl);
+        const filePath = path.resolve(CONCERN_UPLOAD_DIR, safeFileName);
+        if (!filePath.startsWith(CONCERN_UPLOAD_DIR) || !fs.existsSync(filePath)) {
+            return res.status(404).json({
+                success: false,
+                message: "Attachment file not found on server.",
+            });
+        }
+
+        return res.download(filePath, safeFileName);
+    } catch (error) {
+        return handleError(res, error, "Unable to download attachment.");
     }
 };

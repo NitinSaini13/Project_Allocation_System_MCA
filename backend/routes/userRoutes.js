@@ -2,7 +2,7 @@ import express from "express";
 import {
     createInternalUser, importStudents, importFaculty,
     listDirectoryUsers, updateDirectoryUser, getMyProfile,
-    updateMyProfile, listTeams, createTeam, addTeamMembers, removeTeamMember, exportDirectory
+    updateMyProfile, listTeams, createTeam, addTeamMembers, removeTeamMember, updateTeamFaculty, exportDirectory
 } from "../controllers/userController.js";
 import { authenticateUser, authorizeRoles } from "../middleware/authMiddleware.js";
 import { doubleCsrfProtection } from "../middleware/csrfMiddleware.js";
@@ -25,6 +25,7 @@ router.get("/teams", authorizeRoles("ADMIN", "FACULTY"), listTeams);
 router.post("/teams", authorizeRoles("ADMIN"), doubleCsrfProtection, createTeam);
 router.post("/teams/:id/members", authorizeRoles("ADMIN"), doubleCsrfProtection, addTeamMembers);
 router.delete("/teams/:id/members/:studentId", authorizeRoles("ADMIN"), doubleCsrfProtection, removeTeamMember);
+router.patch("/teams/:id/faculty", authorizeRoles("ADMIN"), doubleCsrfProtection, updateTeamFaculty);
 
 // Individual account creation.
 router.post("/", authorizeRoles("ADMIN"), doubleCsrfProtection, createInternalUser);

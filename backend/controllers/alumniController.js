@@ -1,7 +1,12 @@
 import { randomBytes } from "crypto";
+import path from "path";
+import { Readable } from "stream";
+import ExcelJS from "exceljs";
 
 import {
     getAllAlumni,
+    getAlumniInvitationStats,
+    bulkImportAlumni,
     addAlumni,
     updateAlumni,
     deleteAlumni
@@ -12,7 +17,7 @@ import {
     getLookupTags
 } from "../services/projectService.js";
 
-import { sendEmail } from "../services/emailService.js";
+import { isEmailConfigured, sendEmail } from "../services/emailService.js";
 import { db } from "../config/db.js";
 
 const ALLOWED_DURATIONS = [24, 48, 72, 120, 168, 360];
@@ -20,8 +25,11 @@ const ALLOWED_DURATIONS = [24, 48, 72, 120, 168, 360];
 // Get all alumni
 export const fetchAlumni = async (req, res) => {
     try {
-        const search = req.query.search || "";
-        const alumni = await getAllAlumni(search);
+        const alumni = await getAllAlumni({
+            search: req.query.search || "",
+            graduationYear: req.query.graduationYear || "",
+            invitationStatus: req.query.invitationStatus || ""
+        });
 
         return res.status(200).json({
             success: true,
@@ -34,6 +42,24 @@ export const fetchAlumni = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Unable to fetch alumni."
+        });
+    }
+};
+
+// Get alumni outreach funnel statistics
+export const fetchAlumniStats = async (req, res) => {
+    try {
+        const stats = await getAlumniInvitationStats();
+        return res.status(200).json({
+            success: true,
+            stats,
+            smtpConfigured: isEmailConfigured()
+        });
+    } catch (error) {
+        console.error("Fetch alumni stats error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Unable to fetch alumni outreach statistics."
         });
     }
 };
@@ -132,11 +158,153 @@ export const removeAlumni = async (req, res) => {
     }
 };
 
+const buildAlumniInviteEmailHtml = ({ alumniName, durationHours, invitationLink, customMessage = "" }) => `
+    <div style="font-family: Arial, sans-serif; padding: 20px;">
+        <h2>Hello ${alumniName},</h2>
+        <p>You are invited to join the Project Allocation System Alumni Network.</p>
+        <p>Connect with your institution, share real-world project ideas, and mentor future MCA students.</p>
+        ${customMessage ? `<p style="background:#f8fafc;padding:12px;border-left:3px solid #0A4FD8;">${String(customMessage).replace(/[<>]/g, "")}</p>` : ""}
+        <p>This invitation link is valid for <strong>${durationHours} hours</strong>.</p>
+        <a href="${invitationLink}"
+           style="background-color: #15803d;
+           color: white;
+           padding: 12px 20px;
+           text-decoration: none;
+           border-radius: 6px;
+           display: inline-block;">
+           Accept Invitation
+        </a>
+        <p>Please accept the invitation before it expires.</p>
+        <p>Regards,<br>Team Project Allocation System</p>
+    </div>
+`;
+
+const issueInvitationForAlumniRecord = async ({ alumni, durationHours, customMessage = "" }) => {
+    const token = randomBytes(32).toString("hex");
+    const expiryDate = new Date(Date.now() + durationHours * 60 * 60 * 1000);
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const invitationLink = `${clientUrl}/alumni/invitation?token=${token}`;
+
+    await db.execute(
+        `UPDATE alumni
+         SET invite_token = ?,
+             invite_expires_at = ?,
+             invitation_status = 'INVITATION_SENT',
+             last_contact_at = NOW()
+         WHERE id = ?`,
+        [token, expiryDate, alumni.id]
+    );
+
+    let emailDelivered = false;
+    let warning = null;
+    try {
+        await sendEmail({
+            to: alumni.email,
+            subject: "Invitation to Join Project Allocation System Alumni Network",
+            html: buildAlumniInviteEmailHtml({
+                alumniName: alumni.name,
+                durationHours,
+                invitationLink,
+                customMessage
+            })
+        });
+        emailDelivered = true;
+    } catch (emailErr) {
+        warning = emailErr.code === "EMAIL_NOT_CONFIGURED"
+            ? "SMTP email credentials are not configured; invitation link generated."
+            : emailErr.message;
+    }
+
+    return {
+        id: alumni.id,
+        name: alumni.name,
+        email: alumni.email,
+        invitationLink,
+        expiresAt: expiryDate,
+        emailDelivered,
+        warning
+    };
+};
+
+// Bulk import alumni from Excel (.xlsx) or CSV (.csv)
+export const importAlumniRecords = async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({
+                success: false,
+                message: "Please upload an .xlsx or .csv file."
+            });
+        }
+
+        const ext = path.extname(req.file.originalname || "").toLowerCase();
+        const workbook = new ExcelJS.Workbook();
+        if (ext === ".csv") {
+            await workbook.csv.read(Readable.from(req.file.buffer));
+        } else {
+            await workbook.xlsx.load(req.file.buffer);
+        }
+
+        const sheet = workbook.worksheets[0];
+        if (!sheet || sheet.rowCount < 2) {
+            return res.status(400).json({
+                success: false,
+                message: "Uploaded file contains no data rows."
+            });
+        }
+
+        const headerRow = sheet.getRow(1);
+        const colMap = {};
+        headerRow.eachCell((cell, colNumber) => {
+            const key = String(cell.value || "")
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "");
+            colMap[colNumber] = key;
+        });
+
+        const records = [];
+        for (let rowIdx = 2; rowIdx <= sheet.rowCount; rowIdx++) {
+            const row = sheet.getRow(rowIdx);
+            const raw = {};
+            row.eachCell((cell, colNumber) => {
+                const header = colMap[colNumber];
+                if (!header) return;
+                const val = typeof cell.value === "object" && cell.value?.text
+                    ? cell.value.text
+                    : cell.value;
+                raw[header] = val;
+            });
+            if (Object.keys(raw).length === 0) continue;
+
+            records.push({
+                name: raw.name || raw.fullname || raw.alumniname || "",
+                email: raw.email || raw.emailaddress || "",
+                graduationYear: raw.graduationyear || raw.batchyear || raw.passoutyear || raw.year || null,
+                company: raw.company || raw.organization || "",
+                designation: raw.designation || raw.role || raw.title || ""
+            });
+        }
+
+        const summary = await bulkImportAlumni(records);
+        return res.status(200).json({
+            success: true,
+            message: `Imported ${summary.imported} alumni (${summary.skipped} skipped).`,
+            summary
+        });
+    } catch (error) {
+        console.error("Bulk alumni import error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Unable to process alumni import file."
+        });
+    }
+};
+
 // Send or resend invitation with selected expiry
 export const sendAlumniInvitation = async (req, res) => {
     try {
         const { id } = req.params;
-        const durationHours = Number(req.body.durationHours);
+        const durationHours = Number(req.body?.durationHours || 168);
 
         if (!ALLOWED_DURATIONS.includes(durationHours)) {
             return res.status(400).json({
@@ -157,58 +325,18 @@ export const sendAlumniInvitation = async (req, res) => {
             });
         }
 
-        const alumni = rows[0];
-        const token = randomBytes(32).toString("hex");
-
-        const expiryDate = new Date(
-            Date.now() + durationHours * 60 * 60 * 1000
-        );
-
-        const invitationLink =
-            `${process.env.CLIENT_URL}/alumni/invitation?token=${token}`;
-
-        await db.execute(
-            `UPDATE alumni
-             SET invite_token = ?,
-                 invite_expires_at = ?,
-                 invitation_status = 'INVITATION_SENT',
-                 last_contact_at = NOW()
-             WHERE id = ?`,
-            [token, expiryDate, id]
-        );
-
-        await sendEmail({
-            to: alumni.email,
-            subject: "Invitation to Join ProjectHub Alumni Network",
-            html: `
-                <div style="font-family: Arial, sans-serif; padding: 20px;">
-                    <h2>Hello ${alumni.name},</h2>
-                    <p>You are invited to join the ProjectHub Alumni Network.</p>
-                    <p>Connect with your institution, share your experience
-                    and contribute to future students.</p>
-                    <p>This invitation link is valid for
-                    <strong>${durationHours} hours</strong>.</p>
-
-                    <a href="${invitationLink}"
-                       style="background-color: #15803d;
-                       color: white;
-                       padding: 12px 20px;
-                       text-decoration: none;
-                       border-radius: 6px;
-                       display: inline-block;">
-                       Accept Invitation
-                    </a>
-
-                    <p>Please accept the invitation before it expires.</p>
-                    <p>Regards,<br>Team ProjectHub</p>
-                </div>
-            `
+        const result = await issueInvitationForAlumniRecord({
+            alumni: rows[0],
+            durationHours,
+            customMessage: req.body?.customMessage || ""
         });
 
         return res.status(200).json({
             success: true,
-            message: "Invitation sent successfully.",
-            expiresAt: expiryDate
+            message: result.emailDelivered
+                ? "Invitation sent successfully."
+                : "Invitation token generated and saved (SMTP email not configured on server).",
+            ...result
         });
 
     } catch (error) {
@@ -217,6 +345,79 @@ export const sendAlumniInvitation = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Unable to send invitation."
+        });
+    }
+};
+
+// Batch send alumni invitations
+export const sendBatchAlumniInvitations = async (req, res) => {
+    try {
+        const { alumniIds, durationHours = 168, customMessage = "" } = req.body || {};
+        const parsedDuration = Number(durationHours);
+
+        if (!ALLOWED_DURATIONS.includes(parsedDuration)) {
+            return res.status(400).json({
+                success: false,
+                message: "Select a valid invitation duration."
+            });
+        }
+
+        if (!Array.isArray(alumniIds) || alumniIds.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Select at least one alumni record to invite."
+            });
+        }
+
+        const cleanIds = [...new Set(alumniIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+        if (cleanIds.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid alumni IDs selected."
+            });
+        }
+
+        const placeholders = cleanIds.map(() => "?").join(",");
+        const [rows] = await db.execute(
+            `SELECT * FROM alumni WHERE id IN (${placeholders})`,
+            cleanIds
+        );
+
+        const results = [];
+        let emailDeliveredCount = 0;
+        let emailFailedCount = 0;
+
+        for (const alumni of rows) {
+            const outcome = await issueInvitationForAlumniRecord({
+                alumni,
+                durationHours: parsedDuration,
+                customMessage
+            });
+            if (outcome.emailDelivered) {
+                emailDeliveredCount++;
+            } else {
+                emailFailedCount++;
+            }
+            results.push(outcome);
+        }
+
+        return res.status(200).json({
+            success: true,
+            message:
+                emailDeliveredCount > 0
+                    ? `Invitations processed for ${results.length} alumni (${emailDeliveredCount} emails sent).`
+                    : `Invitation links generated for ${results.length} alumni (SMTP email not configured on server).`,
+            smtpConfigured: isEmailConfigured(),
+            updatedCount: results.length,
+            emailDeliveredCount,
+            emailFailedCount,
+            results
+        });
+    } catch (error) {
+        console.error("Batch alumni invitation error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Unable to send batch alumni invitations."
         });
     }
 };
@@ -367,6 +568,7 @@ export const submitAlumniProjectIdea = async (req, res) => {
             category_id,
             sdg_id,
             domain_id,
+            custom_domain,
             difficulty,
             tags,
             allow_multiple_teams
@@ -384,7 +586,10 @@ export const submitAlumniProjectIdea = async (req, res) => {
             });
         }
 
-        if (!category_id || !sdg_id || !domain_id) {
+        const hasValidDomain =
+            (domain_id && domain_id !== "OTHER") ||
+            (custom_domain && String(custom_domain).trim());
+        if (!category_id || !sdg_id || !hasValidDomain) {
             return res.status(400).json({
                 success: false,
                 message: "Category, SDG and Domain are required."
@@ -398,6 +603,7 @@ export const submitAlumniProjectIdea = async (req, res) => {
             category_id,
             sdg_id,
             domain_id,
+            custom_domain,
             difficulty,
             tags,
             allow_multiple_teams

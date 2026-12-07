@@ -1,7 +1,7 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "ProjectHub Backend API",
+  "description": "Project Allocation System Backend API",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

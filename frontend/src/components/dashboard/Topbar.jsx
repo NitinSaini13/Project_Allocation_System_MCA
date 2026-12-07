@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell, CheckCheck, ChevronRight, Megaphone, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Megaphone, Menu, Trash2 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -16,9 +16,12 @@ const pageTitles = {
 
   "/admin/students": "Student Management",
   "/admin/faculty": "Faculty Management",
+  "/admin/teams": "Team Management",
   "/admin/alumni": "Alumni Management",
+  "/admin/alumni/directory": "Alumni Directory",
   "/admin/projects": "Project Ideas",
   "/admin/allocations": "Project Allocations",
+  "/admin/concerns": "Student Concerns",
   "/admin/invitations": "Email Invitations",
   "/admin/reports": "Reports",
   "/admin/settings": "System Settings",
@@ -34,12 +37,6 @@ const pageTitles = {
   "/student/profile": "Profile",
 };
 
-const roleLabels = {
-  ADMIN: "Admin",
-  FACULTY: "Faculty",
-  STUDENT: "Student",
-};
-
 function formatRelativeTime(dateInput) {
   if (!dateInput) return "";
   const diffMs = Date.now() - new Date(dateInput).getTime();
@@ -52,7 +49,7 @@ function formatRelativeTime(dateInput) {
   return `${days}d ago`;
 }
 
-function Topbar() {
+function Topbar({ onOpenMobileMenu }) {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -80,7 +77,18 @@ function Topbar() {
   };
 
   useEffect(() => {
-    loadNotifications();
+    if (!user?.id) return;
+    let active = true;
+    getMyNotifications({ limit: 15 })
+      .then((data) => {
+        if (!active) return;
+        setNotifications(data.notifications || []);
+        setUnreadCount(Number(data.unreadCount || 0));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [user?.id]);
 
   useEffect(() => {
@@ -139,22 +147,28 @@ function Topbar() {
     }
   };
 
-  const initials = user?.name
-    ?.split(" ")
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
-    <header className="flex h-[90px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 md:px-10">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-3 text-sm md:text-sm">
-        <span className="text-slate-400">ProjectHub</span>
+    <header className="flex h-16 w-full shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+      {/* Left: Mobile Menu Trigger & Breadcrumb */}
+      <div className="flex min-w-0 items-center gap-3 text-sm">
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+          className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 lg:hidden"
+        >
+          <Menu size={20} />
+        </button>
 
-        <span className="text-slate-300">/</span>
+        <span className="hidden text-slate-400 sm:inline">
+          Project Allocation System
+        </span>
 
-        <span className="font-semibold text-slate-800">{currentPage}</span>
+        <span className="hidden text-slate-300 sm:inline">/</span>
+
+        <span className="truncate font-semibold text-slate-800">
+          {currentPage}
+        </span>
       </div>
 
       {/* Right Section */}
@@ -268,26 +282,6 @@ function Topbar() {
               </div>
             </div>
           )}
-        </div>
-
-        <div className="h-12 w-px bg-slate-200" />
-
-        {/* User Profile */}
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E8EEFC] text-sm font-semibold text-[#23418F]">
-            {initials || "U"}
-          </div>
-
-          <div className="hidden min-w-0 sm:block">
-            <p className="max-w-[170px] truncate text-sm font-semibold text-slate-900">
-              {user?.name || "User"}
-            </p>
-            <p className="text-xs text-slate-500">
-              {roleLabels[user?.role] || user?.role}
-            </p>
-          </div>
-
-          <ChevronRight size={20} className="text-slate-700" />
         </div>
       </div>
     </header>

@@ -10,7 +10,6 @@ import {
     FolderOpen,
     GraduationCap,
     Megaphone,
-    Settings,
     UserRound,
     Users,
 } from "lucide-react";
@@ -23,26 +22,27 @@ function AdminDashboard() {
     const [batchFilter, setBatchFilter] = useState("");
     const [analytics, setAnalytics] = useState(null);
 
-    const loadAnalytics = async (selectedBatch = batchFilter) => {
-        try {
-            setLoading(true);
-            setError("");
-            const res = await getAdminAnalytics(
-                selectedBatch ? { batch: selectedBatch } : {}
-            );
-            setAnalytics(res.analytics || null);
-        } catch (err) {
-            setError(
-                err.response?.data?.message ||
-                    "Failed to load department analytics."
-            );
-        } finally {
-            setLoading(false);
-        }
-    };
-
     useEffect(() => {
-        loadAnalytics(batchFilter);
+        let active = true;
+        getAdminAnalytics(batchFilter ? { batch: batchFilter } : {})
+            .then((res) => {
+                if (!active) return;
+                setError("");
+                setAnalytics(res.analytics || null);
+            })
+            .catch((err) => {
+                if (!active) return;
+                setError(
+                    err.response?.data?.message ||
+                        "Failed to load department analytics."
+                );
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
     }, [batchFilter]);
 
     if (loading && !analytics) {
@@ -150,19 +150,18 @@ function AdminDashboard() {
                     </select>
 
                     <Link
+                        to="/admin/assignments"
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#23418F] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#1b3473]"
+                    >
+                        <ClipboardList size={16} />
+                        Assign Project
+                    </Link>
+                    <Link
                         to="/admin/reports"
                         className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                     >
                         <BarChart3 size={16} />
                         Reports & Export
-                    </Link>
-
-                    <Link
-                        to="/admin/settings"
-                        className="inline-flex items-center gap-2 rounded-xl bg-[#23418F] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#1b3473]"
-                    >
-                        <Settings size={16} />
-                        System Settings
                     </Link>
                 </div>
             </div>
@@ -445,10 +444,14 @@ function AdminDashboard() {
                                                 {row.target_name}
                                             </td>
                                             <td className="py-3 pr-3 text-xs text-slate-600">
-                                                {row.faculty_name}
+                                                {row.faculty_name || (
+                                                    <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                                                        No faculty assigned
+                                                    </span>
+                                                )}
                                             </td>
                                             <td className="py-3 pr-3">
-                                                <AllocationStatusBadge status={row.status} />
+                                                <AllocationStatusBadge value={row.status} />
                                             </td>
                                             <td className="py-3 text-right text-xs font-semibold text-slate-800">
                                                 <span className="inline-flex items-center gap-1">

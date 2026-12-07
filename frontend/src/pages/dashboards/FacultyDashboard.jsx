@@ -213,7 +213,7 @@ function FacultyDashboard() {
                                             {row.target_name}
                                         </td>
                                         <td className="py-3 pr-3">
-                                            <AllocationStatusBadge status={row.status} />
+                                            <AllocationStatusBadge value={row.status} />
                                         </td>
                                         <td className="py-3 text-right text-xs font-semibold text-slate-800">
                                             <span className="inline-flex items-center gap-1">

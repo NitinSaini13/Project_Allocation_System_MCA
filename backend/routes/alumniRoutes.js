@@ -2,10 +2,13 @@ import express from "express";
 
 import {
     fetchAlumni,
+    fetchAlumniStats,
     createAlumni,
     editAlumni,
     removeAlumni,
+    importAlumniRecords,
     sendAlumniInvitation,
+    sendBatchAlumniInvitations,
     verifyAlumniInvitation,
     getAlumniProjectLookups,
     submitAlumniProjectIdea
@@ -17,6 +20,7 @@ import {
 } from "../middleware/authMiddleware.js";
 
 import { doubleCsrfProtection } from "../middleware/csrfMiddleware.js";
+import { uploadExcel } from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 
@@ -41,7 +45,46 @@ router.post(
 );
 
 
+const handleAlumniExcelUpload = (req, res, next) => {
+    return uploadExcel.single("file")(req, res, (err) => {
+        if (err) {
+            return res.status(400).json({
+                success: false,
+                message: err.message || "Invalid file upload."
+            });
+        }
+        return next();
+    });
+};
+
 // ADMIN ROUTES
+
+// Outreach funnel statistics
+router.get(
+    "/invitations/stats",
+    authenticateUser,
+    authorizeRoles("ADMIN"),
+    fetchAlumniStats
+);
+
+// Batch send invitations
+router.post(
+    "/invitations/send",
+    authenticateUser,
+    authorizeRoles("ADMIN"),
+    doubleCsrfProtection,
+    sendBatchAlumniInvitations
+);
+
+// Bulk import alumni from Excel or CSV
+router.post(
+    "/import",
+    authenticateUser,
+    authorizeRoles("ADMIN"),
+    doubleCsrfProtection,
+    handleAlumniExcelUpload,
+    importAlumniRecords
+);
 
 // Get all alumni
 router.get(

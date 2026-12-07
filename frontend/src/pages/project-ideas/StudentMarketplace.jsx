@@ -5,12 +5,14 @@ import {
     getLookupTags,
     selectProjectForStudent,
 } from "../../services/projectService";
+import { getMyProject } from "../../services/allocationService";
+import { getMyProfile } from "../../services/directoryService";
 import ProjectFilters from "../../components/project-ideas/ProjectFilters";
 import ProjectCard from "../../components/project-ideas/ProjectCard";
 import ConfirmModal from "../../components/project-ideas/ConfirmModal";
 import Pagination from "../../components/project-ideas/Pagination";
 import Toast from "../../components/project-ideas/Toast";
-import { Search, FolderOpen, Loader2 } from "lucide-react";
+import { Search, FolderOpen, Loader2, Info } from "lucide-react";
 
 const EMPTY_FILTERS = {
     search: "",
@@ -36,6 +38,8 @@ function StudentMarketplace() {
     const [selectLoading, setSelectLoading] = useState(false);
     const [toast, setToast] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
+    const [myAllocation, setMyAllocation] = useState(null);
+    const [myProfile, setMyProfile] = useState(null);
 
     const showToast = (message, type = "success") => setToast({ message, type });
 
@@ -76,6 +80,19 @@ function StudentMarketplace() {
         getLookupTags()
             .then((res) => setLookups(res.data || { categories: [], sdgs: [], domains: [] }))
             .catch(() => setLookups({ categories: [], sdgs: [], domains: [] }));
+
+        let active = true;
+        Promise.all([
+            getMyProject().catch(() => ({ allocation: null })),
+            getMyProfile().catch(() => ({ profile: null })),
+        ]).then(([allocRes, profRes]) => {
+            if (!active) return;
+            setMyAllocation(allocRes?.allocation || null);
+            setMyProfile(profRes?.profile || null);
+        });
+        return () => {
+            active = false;
+        };
     }, []);
 
     const handleFilterChange = (field, value) => {
@@ -93,14 +110,22 @@ function StudentMarketplace() {
         if (!selectTarget) return;
 
         const targetId = selectTarget.id;
+        const isMulti = Boolean(
+            selectTarget.allow_multiple_teams ?? selectTarget.multi_team_eligible
+        );
 
         try {
             setSelectLoading(true);
             const response = await selectProjectForStudent(targetId);
             showToast(response.message || "Project selection request submitted.");
+            if (response.allocation) {
+                setMyAllocation(response.allocation);
+            }
             setProjects((prev) =>
                 prev.map((p) =>
-                    p.id === targetId ? { ...p, availability_status: "SELECTED" } : p
+                    p.id === targetId
+                        ? { ...p, availability_status: isMulti ? "AVAILABLE" : "SELECTED" }
+                        : p
                 )
             );
             setSelectTarget(null);
@@ -110,6 +135,23 @@ function StudentMarketplace() {
             setSelectLoading(false);
         }
     };
+
+    const hasActiveAllocation = Boolean(
+        myAllocation && myAllocation.status !== "CHANGED"
+    );
+    const isNonLeaderMember = Boolean(
+        myProfile?.teamId && !myProfile?.isTeamLeader
+    );
+    const selectionBlockReason = hasActiveAllocation
+        ? `You already have an active project allocation (${myAllocation.projectCode || myAllocation.allocationCode}).`
+        : isNonLeaderMember
+          ? `You belong to team "${myProfile.teamName}". Only your team leader can select a project.`
+          : "";
+    const selectionBlockLabel = hasActiveAllocation
+        ? "Already Allocated"
+        : isNonLeaderMember
+          ? "Leader Selects"
+          : "";
 
     return (
         <div className="space-y-5">
@@ -131,6 +173,13 @@ function StudentMarketplace() {
                     lookups={lookups}
                 />
             </div>
+
+            {selectionBlockReason && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+                    <Info size={16} className="mt-0.5 shrink-0 text-amber-700" />
+                    <span>{selectionBlockReason}</span>
+                </div>
+            )}
 
             {/* Grid */}
             {loading ? (
@@ -170,6 +219,8 @@ function StudentMarketplace() {
                                 project={project}
                                 basePath={basePath}
                                 onSelect={setSelectTarget}
+                                selectionBlockReason={selectionBlockReason}
+                                selectionBlockLabel={selectionBlockLabel}
                             />
                         ))}
                     </div>

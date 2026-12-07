@@ -2,6 +2,13 @@
 import jwt from "jsonwebtoken";
 import { db } from "../config/db.js";
 
+const AUTH_CACHE_TTL_MS = 5000;
+const authUserCache = new Map();
+
+export const invalidateAuthUserCache = (userId) => {
+    if (userId) authUserCache.delete(Number(userId));
+};
+
 export const authenticateUser = async (req, res, next) => {
     try {
         // Read JWT from HttpOnly cookie
@@ -20,23 +27,36 @@ export const authenticateUser = async (req, res, next) => {
             process.env.JWT_SECRET
         );
 
-        // Fetch latest user details from MySQL
-        const [users]=await db.execute(
-            `SELECT id,name,email,role,account_status
-             FROM users
-             WHERE id = ?
-             LIMIT 1`,
-            [decoded.id]
-        );
+        const now = Date.now();
+        const cached = authUserCache.get(Number(decoded.id));
+        let user;
 
-        if (users.length === 0) {
-            return res.status(401).json({
-                success:false,
-                message:"User account not found."
+        if (cached && cached.expiresAt > now) {
+            user = cached.user;
+        } else {
+            // Fetch latest user details from MySQL
+            const [users]=await db.execute(
+                `SELECT id,name,email,role,account_status
+                 FROM users
+                 WHERE id = ?
+                 LIMIT 1`,
+                [decoded.id]
+            );
+
+            if (users.length === 0) {
+                authUserCache.delete(Number(decoded.id));
+                return res.status(401).json({
+                    success:false,
+                    message:"User account not found."
+                });
+            }
+
+            user = users[0];
+            authUserCache.set(Number(decoded.id), {
+                user,
+                expiresAt: now + AUTH_CACHE_TTL_MS
             });
         }
-
-        const user=users[0];
 
         if (user.account_status !== "ACTIVE") {
             return res.status(403).json({

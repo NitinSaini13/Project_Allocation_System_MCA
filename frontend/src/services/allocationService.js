@@ -61,3 +61,10 @@ export const updateMilestoneStage = async (allocationId, stageOrder, payload) =>
     );
     return response.data;
 };
+
+export const assignAllocationFaculty = async (allocationId, facultyId) => {
+    const response = await api.patch(`/allocations/${allocationId}/faculty`, {
+        facultyId: facultyId || null
+    });
+    return response.data;
+};

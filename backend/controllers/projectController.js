@@ -8,6 +8,7 @@ import {
     updateProject,
     updateProjectStatus,
     updateAvailability,
+    updateMultiTeamEligibility,
     getLookupTags,
 } from "../services/projectService.js";
 
@@ -37,6 +38,7 @@ export const getProjects = async (req, res) => {
             sdg_id,
             domain_id,
             difficulty,
+            contributor_type,
             approval_status,
             availability_status,
             page,
@@ -49,6 +51,7 @@ export const getProjects = async (req, res) => {
             sdg_id,
             domain_id,
             difficulty,
+            contributor_type,
             approval_status,
             availability_status,
             role: req.user.role,
@@ -118,6 +121,7 @@ export const createProjectIdea = async (req, res) => {
             category_id,
             sdg_id,
             domain_id,
+            custom_domain,
             difficulty,
             tags,
             allow_multiple_teams,
@@ -131,7 +135,10 @@ export const createProjectIdea = async (req, res) => {
         if (!description || !String(description).trim()) {
             return sendError(res, 400, "Description is required.");
         }
-        if (!category_id || !sdg_id || !domain_id) {
+        const hasValidDomain =
+            (domain_id && domain_id !== "OTHER") ||
+            (custom_domain && String(custom_domain).trim());
+        if (!category_id || !sdg_id || !hasValidDomain) {
             return sendError(res, 400, "Category, SDG and Domain are required.");
         }
 
@@ -142,6 +149,7 @@ export const createProjectIdea = async (req, res) => {
                 category_id,
                 sdg_id,
                 domain_id,
+                custom_domain,
                 difficulty,
                 tags,
                 allow_multiple_teams,
@@ -171,6 +179,7 @@ export const updateProjectIdea = async (req, res) => {
             category_id,
             sdg_id,
             domain_id,
+            custom_domain,
             difficulty,
             tags,
             allow_multiple_teams,
@@ -185,6 +194,7 @@ export const updateProjectIdea = async (req, res) => {
                 category_id,
                 sdg_id,
                 domain_id,
+                custom_domain,
                 difficulty,
                 tags,
                 allow_multiple_teams,
@@ -246,5 +256,28 @@ export const changeProjectStatus = async (req, res) => {
     } catch (error) {
         console.error("changeProjectStatus error:", error.message);
         return sendServiceError(res, error, "Unable to update project status.");
+    }
+};
+
+// PATCH /api/projects/:id/multi-team — toggle multi-team eligibility (ADMIN / FACULTY).
+export const updateProjectMultiTeam = async (req, res) => {
+    try {
+        const { allow_multiple_teams } = req.body || {};
+        if (typeof allow_multiple_teams !== "boolean") {
+            return sendError(res, 400, "allow_multiple_teams must be true or false.");
+        }
+
+        const project = await updateMultiTeamEligibility(req.params.id, allow_multiple_teams);
+
+        return res.status(200).json({
+            success: true,
+            message: allow_multiple_teams
+                ? "Multi-team assignment enabled for this project."
+                : "Project restricted to a single team.",
+            data: project,
+        });
+    } catch (error) {
+        console.error("updateProjectMultiTeam error:", error.message);
+        return sendServiceError(res, error, "Unable to update multi-team setting.");
     }
 };

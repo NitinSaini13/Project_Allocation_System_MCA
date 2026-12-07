@@ -20,10 +20,12 @@ import {
 } from "lucide-react";
 import { getMyProject } from "../../../services/allocationService";
 import {
+    downloadConcernAttachment,
     getConcerns,
     getConcernStats,
     submitConcern,
 } from "../../../services/concernService";
+import formatStatusLabel from "../../../utils/formatLabel";
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== "false";
 
@@ -290,16 +292,12 @@ function StudentConcerns() {
 
         try {
             setSubmitting(true);
-            const attachmentRef = attachmentFile
-                ? `attachment://${encodeURIComponent(attachmentFile.name)}`
-                : null;
-
             const res = await submitConcern({
                 allocationId: Number(allocation.id),
                 category,
                 reasonSummary: reasonSummary.trim(),
                 detailedExplanation: detailedExplanation.trim(),
-                attachmentUrl: attachmentRef,
+                attachmentFile: attachmentFile || null,
             });
 
             setSuccess(res.message || "Concern submitted successfully.");
@@ -390,7 +388,7 @@ function StudentConcerns() {
                                 </span>
                                 {allocation.status && (
                                     <span className="rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5">
-                                        {allocation.status.replace(/_/g, " ")}
+                                        {formatStatusLabel(allocation.status)}
                                     </span>
                                 )}
                             </div>
@@ -399,7 +397,7 @@ function StudentConcerns() {
                             </h2>
                             <p className="mt-1 flex items-center gap-1.5 text-xs text-blue-100">
                                 <UserRound size={14} />
-                                Assigned Mentor: {allocation.facultyName || "Faculty Supervisor"}
+                                Assigned Mentor: {allocation.facultyName || "No faculty assigned"}
                             </p>
                         </div>
                         <Link
@@ -743,7 +741,7 @@ function StudentConcerns() {
                                                 }`}
                                             >
                                                 {CATEGORY_LABELS[concern.category] ||
-                                                    concern.category}
+                                                    formatStatusLabel(concern.category)}
                                             </span>
                                         </td>
                                         <td className="max-w-xs truncate px-4 py-3 text-slate-700">
@@ -760,7 +758,7 @@ function StudentConcerns() {
                                                 }`}
                                             >
                                                 {STATUS_LABELS[concern.status] ||
-                                                    concern.status}
+                                                    formatStatusLabel(concern.status)}
                                             </span>
                                         </td>
                                         <td className="px-4 py-3 text-right">
@@ -811,7 +809,7 @@ function StudentConcerns() {
                                     }`}
                                 >
                                     {CATEGORY_LABELS[selectedConcern.category] ||
-                                        selectedConcern.category}
+                                        formatStatusLabel(selectedConcern.category)}
                                 </span>
                                 <span
                                     className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
@@ -819,7 +817,7 @@ function StudentConcerns() {
                                     }`}
                                 >
                                     {STATUS_LABELS[selectedConcern.status] ||
-                                        selectedConcern.status}
+                                        formatStatusLabel(selectedConcern.status)}
                                 </span>
                             </div>
 
@@ -845,9 +843,27 @@ function StudentConcerns() {
                             </div>
 
                             {selectedConcern.attachmentUrl && (
-                                <div className="flex items-center gap-2 text-xs text-slate-600">
-                                    <Paperclip size={13} />
-                                    <span>Attachment: {selectedConcern.attachmentUrl}</span>
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                                    <span className="flex items-center gap-2 truncate">
+                                        <Paperclip size={13} className="shrink-0 text-[#23418F]" />
+                                        <span className="truncate font-medium">
+                                            {selectedConcern.attachmentUrl.split("/").pop()}
+                                        </span>
+                                    </span>
+                                    {!selectedConcern.attachmentUrl.startsWith("attachment://") && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                downloadConcernAttachment(
+                                                    selectedConcern.id,
+                                                    selectedConcern.attachmentUrl.split("/").pop()
+                                                )
+                                            }
+                                            className="font-semibold text-[#0A4FD8] hover:underline"
+                                        >
+                                            Download
+                                        </button>
+                                    )}
                                 </div>
                             )}
 

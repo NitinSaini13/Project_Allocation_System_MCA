@@ -15,6 +15,7 @@ import {
     updateSystemSettings,
 } from "../../services/adminAnalyticsService";
 import { broadcastAnnouncement } from "../../services/notificationService";
+import formatStatusLabel from "../../utils/formatLabel";
 
 function SystemSettings() {
     const [loading, setLoading] = useState(true);
@@ -370,7 +371,7 @@ function SystemSettings() {
                                     Require Faculty Approval
                                 </p>
                                 <p className="text-xs text-slate-500">
-                                    Student selections enter PENDING_APPROVAL until faculty confirms
+                                    Student selections remain pending approval until faculty confirms
                                 </p>
                             </div>
                             <input
@@ -528,13 +529,13 @@ function SystemSettings() {
                             }
                             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none"
                         >
-                            <option value="DOMAIN">DOMAIN</option>
-                            <option value="CATEGORY">CATEGORY</option>
+                            <option value="DOMAIN">Domain</option>
+                            <option value="CATEGORY">Category</option>
                             <option value="SDG">SDG</option>
                         </select>
                         <input
                             type="text"
-                            placeholder="Code (e.g. GEN_AI)"
+                            placeholder="Code (e.g. GenAI)"
                             value={tagForm.code}
                             onChange={(e) =>
                                 setTagForm({ ...tagForm, code: e.target.value })
@@ -569,7 +570,7 @@ function SystemSettings() {
                         >
                             <div className="min-w-0">
                                 <span className="inline-block rounded bg-[#EDF3FF] px-2 py-0.5 text-[10px] font-bold text-[#23418F]">
-                                    {tag.tag_type}
+                                    {formatStatusLabel(tag.tag_type, tag.tag_type)}
                                 </span>
                                 <p className="mt-1 truncate text-sm font-semibold text-slate-900">
                                     {tag.label}

@@ -8,6 +8,7 @@ import {
     getAssignmentOptions,
     getStudentActiveProject,
     studentSelectProject,
+    updateAllocationFaculty,
     updateMilestoneStage
 } from "../services/allocationService.js";
 
@@ -43,16 +44,25 @@ export const assignProjectByFaculty = async (req, res) => {
         const {
             projectId,
             targets,
+            facultyId,
             batch,
             assignedDate,
             deadlineDate,
             remarks
         } = req.body;
 
+        const requestedFacultyId =
+            req.user.role === "FACULTY"
+                ? req.user.id
+                : facultyId === "" || facultyId === undefined || facultyId === null
+                  ? null
+                  : Number(facultyId);
+
         const result = await facultyAssignProject({
             projectId: Number(projectId),
             targets,
-            facultyId: req.user.id,
+            facultyId: requestedFacultyId,
+            actorUser: req.user,
             batch,
             assignedDate,
             deadlineDate,
@@ -207,5 +217,26 @@ export const updateAllocationMilestone = async (req, res) => {
         });
     } catch (error) {
         return handleError(res, error, "Unable to update milestone.");
+    }
+};
+
+export const assignAllocationFaculty = async (req, res) => {
+    try {
+        const { facultyId } = req.body || {};
+        const allocation = await updateAllocationFaculty({
+            allocationId: Number(req.params.id),
+            facultyId,
+            actorUser: req.user
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: allocation.facultyId
+                ? `Faculty mentor assigned: ${allocation.facultyName}.`
+                : "Faculty mentor unassigned.",
+            allocation
+        });
+    } catch (error) {
+        return handleError(res, error, "Unable to update faculty mentor.");
     }
 };

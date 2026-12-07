@@ -24,7 +24,7 @@ export const AuthProvider = ({ children }) => {
                 const response = await getCurrentUser();
 
                 setUser(response.user);
-            } catch (error) {
+            } catch {
                 setUser(null);
             } finally {
                 setLoading(false);
@@ -60,6 +60,7 @@ export const AuthProvider = ({ children }) => {
     );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
     return useContext(AuthContext);
 };

@@ -144,6 +144,20 @@ export const submitConcern = async (payload) => {
         };
     }
 
+    if (payload.attachmentFile) {
+        const formData = new FormData();
+        formData.append("allocationId", String(payload.allocationId));
+        formData.append("category", payload.category);
+        formData.append("reasonSummary", payload.reasonSummary);
+        formData.append("detailedExplanation", payload.detailedExplanation);
+        formData.append("attachment", payload.attachmentFile);
+
+        const response = await api.post("/concerns", formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+        });
+        return response.data;
+    }
+
     const response = await api.post("/concerns", payload);
     return response.data;
 };
@@ -313,4 +327,36 @@ export const reassignProject = async (concernId, payload) => {
         payload
     );
     return response.data;
+};
+
+export const downloadConcernAttachment = async (concernId, fallbackName = "concern-attachment") => {
+    const response = await api.get(`/concerns/${concernId}/attachment`, {
+        responseType: "blob",
+    });
+    const disposition = response.headers?.["content-disposition"] || "";
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const fileName = match?.[1] || fallbackName;
+    const url = window.URL.createObjectURL(new Blob([response.data]));
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", fileName);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+};
+
+export const exportConcernsExcel = async (params = {}) => {
+    const response = await api.get("/concerns/export", {
+        params,
+        responseType: "blob",
+    });
+    const url = window.URL.createObjectURL(new Blob([response.data]));
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", "student-concerns-export.xlsx");
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
 };

@@ -25,9 +25,28 @@ function FilterSelect({ label, value, onChange, options }) {
     );
 }
 
-function ProjectFilters({ filters, onFilterChange, lookups, showApprovalStatus = false }) {
-    const difficulties = ["INTERMEDIATE", "ADVANCED"];
-    const approvalStatuses = ["PENDING_REVIEW", "APPROVED", "REJECTED"];
+function ProjectFilters({
+    filters,
+    onFilterChange,
+    lookups,
+    showApprovalStatus = false,
+    showContributorType = false,
+}) {
+    const difficulties = [
+        { value: "EASY", label: "Easy" },
+        { value: "INTERMEDIATE", label: "Intermediate" },
+        { value: "ADVANCED", label: "Advanced" },
+    ];
+    const approvalStatuses = [
+        { value: "PENDING_REVIEW", label: "Pending Review" },
+        { value: "APPROVED", label: "Approved" },
+        { value: "REJECTED", label: "Rejected" },
+    ];
+    const contributorTypes = [
+        { value: "ALUMNI", label: "Alumni" },
+        { value: "FACULTY", label: "Faculty" },
+        { value: "ADMIN", label: "Admin" },
+    ];
 
     return (
         <div className="flex flex-wrap items-end gap-3">
@@ -80,12 +99,32 @@ function ProjectFilters({ filters, onFilterChange, lookups, showApprovalStatus =
                 >
                     <option value="">All</option>
                     {difficulties.map((d) => (
-                        <option key={d} value={d}>
-                            {d}
+                        <option key={d.value} value={d.value}>
+                            {d.label}
                         </option>
                     ))}
                 </select>
             </label>
+
+            {showContributorType && (
+                <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Submitted By
+                    </span>
+                    <select
+                        value={filters.contributor_type || ""}
+                        onChange={(e) => onFilterChange("contributor_type", e.target.value)}
+                        className={selectClass}
+                    >
+                        <option value="">All Contributors</option>
+                        {contributorTypes.map((c) => (
+                            <option key={c.value} value={c.value}>
+                                {c.label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            )}
 
             {showApprovalStatus && (
                 <label className="flex flex-col gap-1">
@@ -99,8 +138,8 @@ function ProjectFilters({ filters, onFilterChange, lookups, showApprovalStatus =
                     >
                         <option value="">All</option>
                         {approvalStatuses.map((s) => (
-                            <option key={s} value={s}>
-                                {s.replace(/_/g, " ")}
+                            <option key={s.value} value={s.value}>
+                                {s.label}
                             </option>
                         ))}
                     </select>

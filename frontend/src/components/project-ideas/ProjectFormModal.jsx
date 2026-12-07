@@ -12,7 +12,12 @@ const textareaClass =
 const labelClass =
     "mb-1.5 block text-[12px] font-semibold text-slate-700";
 
-const DIFFICULTIES = ["INTERMEDIATE", "ADVANCED"];
+const DIFFICULTIES = [
+    { value: "EASY", label: "Easy" },
+    { value: "INTERMEDIATE", label: "Intermediate" },
+    { value: "ADVANCED", label: "Advanced" },
+];
+const DIFFICULTY_VALUES = DIFFICULTIES.map((d) => d.value);
 
 const toFormState = (project) => ({
     title: project?.title || "",
@@ -20,11 +25,12 @@ const toFormState = (project) => ({
     category_id: project?.category_id ? String(project.category_id) : "",
     sdg_id: project?.sdg_id ? String(project.sdg_id) : "",
     domain_id: project?.domain_id ? String(project.domain_id) : "",
+    custom_domain: "",
     difficulty: project?.difficulty || "INTERMEDIATE",
     tags: Array.isArray(project?.tags) ? [...project.tags] : [],
     allow_multiple_teams: project
         ? Boolean(project.allow_multiple_teams ?? project.multi_team_eligible)
-        : true,
+        : false,
 });
 
 function ProjectFormModal({ open, project = null, lookups, onSubmit, onClose, loading = false }) {
@@ -61,7 +67,10 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
         if (!form.category_id) next.category_id = "Category is required.";
         if (!form.sdg_id) next.sdg_id = "SDG is required.";
         if (!form.domain_id) next.domain_id = "Domain is required.";
-        if (!DIFFICULTIES.includes(form.difficulty)) next.difficulty = "Invalid difficulty.";
+        else if (form.domain_id === "OTHER" && !form.custom_domain.trim()) {
+            next.custom_domain = "Please enter a custom domain.";
+        }
+        if (!DIFFICULTY_VALUES.includes(form.difficulty)) next.difficulty = "Invalid difficulty.";
         setErrors(next);
         return Object.keys(next).length === 0;
     };
@@ -75,10 +84,11 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
             description: form.description.trim(),
             category_id: Number(form.category_id),
             sdg_id: Number(form.sdg_id),
-            domain_id: Number(form.domain_id),
+            domain_id: form.domain_id === "OTHER" ? "OTHER" : Number(form.domain_id),
+            custom_domain: form.domain_id === "OTHER" ? form.custom_domain.trim() : undefined,
             difficulty: form.difficulty,
             tags: form.tags,
-            allow_multiple_teams: form.allow_multiple_teams,
+            allow_multiple_teams: isEdit ? form.allow_multiple_teams : false,
         });
     };
 
@@ -199,12 +209,33 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
                                 >
                                     <option value="">Select domain</option>
                                     {selectOptions(lookups.domains)}
+                                    <option value="OTHER">Other</option>
                                 </select>
                                 {errors.domain_id && (
                                     <p className="mt-1 text-[11px] text-red-600">{errors.domain_id}</p>
                                 )}
                             </div>
                         </div>
+
+                        {form.domain_id === "OTHER" && (
+                            <div>
+                                <label htmlFor="pf-custom-domain" className={labelClass}>
+                                    Custom Domain <span className="text-red-500">*</span>
+                                </label>
+                                <input
+                                    id="pf-custom-domain"
+                                    type="text"
+                                    maxLength={100}
+                                    value={form.custom_domain}
+                                    onChange={(e) => setField("custom_domain", e.target.value)}
+                                    placeholder="Enter custom domain (e.g. Cybersecurity)"
+                                    className={inputClass}
+                                />
+                                {errors.custom_domain && (
+                                    <p className="mt-1 text-[11px] text-red-600">{errors.custom_domain}</p>
+                                )}
+                            </div>
+                        )}
 
                         <div>
                             <label htmlFor="pf-difficulty" className={labelClass}>
@@ -217,8 +248,8 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
                                 className={inputClass}
                             >
                                 {DIFFICULTIES.map((d) => (
-                                    <option key={d} value={d}>
-                                        {d}
+                                    <option key={d.value} value={d.value}>
+                                        {d.label}
                                     </option>
                                 ))}
                             </select>
@@ -232,22 +263,24 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
                             />
                         </div>
 
-                        <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-                            <span>
-                                <span className="block text-[13px] font-semibold text-slate-800">
-                                    Multi-team eligible
+                        {isEdit && (
+                            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                                <span>
+                                    <span className="block text-[13px] font-semibold text-slate-800">
+                                        Multi-team eligible
+                                    </span>
+                                    <span className="block text-[11px] text-slate-500">
+                                        Allow more than one team to work on this project.
+                                    </span>
                                 </span>
-                                <span className="block text-[11px] text-slate-500">
-                                    Allow more than one team to work on this project.
-                                </span>
-                            </span>
-                            <input
-                                type="checkbox"
-                                checked={form.allow_multiple_teams}
-                                onChange={(e) => setField("allow_multiple_teams", e.target.checked)}
-                                className="h-5 w-5 cursor-pointer accent-[#23418F]"
-                            />
-                        </label>
+                                <input
+                                    type="checkbox"
+                                    checked={form.allow_multiple_teams}
+                                    onChange={(e) => setField("allow_multiple_teams", e.target.checked)}
+                                    className="h-5 w-5 cursor-pointer accent-[#23418F]"
+                                />
+                            </label>
+                        )}
                     </div>
                 </form>
 

@@ -4,9 +4,7 @@ import {
   EyeOff,
   Lightbulb,
   Users,
-  User,
   Code2,
-  Building2,
 } from "lucide-react";
 
 import kietLogo from "../assets/logo.png";
@@ -16,9 +14,7 @@ import { useAuth } from "../context/AuthContext";
 import { loginUser } from "../services/authService";
 import { Link } from "react-router-dom";
 
-const NAVY = "#0B1B5A";
 const BLUE = "#1463F3";
-const BUTTON = "#0A4FD8";
 
 // Decorative background at the top
 function TopDesign() {

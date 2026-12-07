@@ -1,3 +1,5 @@
+import formatStatusLabel from "../../utils/formatLabel";
+
 const BADGE_STYLES = {
     // Allocation statuses
     ASSIGNED: {
@@ -44,6 +46,10 @@ const BADGE_STYLES = {
         label: "Selected",
         classes: "bg-cyan-50 text-cyan-700 border-cyan-200"
     },
+    EASY: {
+        label: "Easy",
+        classes: "bg-emerald-50 text-emerald-700 border-emerald-200"
+    },
     INTERMEDIATE: {
         label: "Intermediate",
         classes: "bg-sky-50 text-sky-700 border-sky-200"
@@ -66,7 +72,7 @@ const BADGE_STYLES = {
 
 function AllocationStatusBadge({ value, className = "" }) {
     const config = BADGE_STYLES[value] || {
-        label: value || "Unknown",
+        label: formatStatusLabel(value, "Unknown"),
         classes: "bg-slate-100 text-slate-600 border-slate-200"
     };
 

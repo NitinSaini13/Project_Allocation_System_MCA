@@ -140,16 +140,34 @@ export const submitConcern = async ({
 
         const concernId = result.insertId;
 
-        // Notify the faculty supervisor
-        await connection.execute(
-            `INSERT INTO notifications (recipient_user_id, title, message)
-             VALUES (?, ?, ?)`,
-            [
-                allocation.faculty_id,
-                "New Student Concern Raised",
-                `A concern has been raised for allocation ${allocation.allocation_code || allocationId} (${allocation.project_title}).`,
-            ]
-        );
+        // Notify the faculty supervisor (or active admins if no faculty is assigned yet)
+        if (allocation.faculty_id) {
+            await connection.execute(
+                `INSERT INTO notifications (recipient_user_id, title, message)
+                 VALUES (?, ?, ?)`,
+                [
+                    allocation.faculty_id,
+                    "New Student Concern Raised",
+                    `A concern has been raised for allocation ${allocation.allocation_code || allocationId} (${allocation.project_title}).`,
+                ]
+            );
+        } else {
+            const [adminUsers] = await connection.execute(
+                `SELECT id FROM users WHERE role = 'ADMIN' AND account_status = 'ACTIVE'`
+            );
+            if (adminUsers.length > 0) {
+                const placeholders = adminUsers.map(() => "(?, ?, ?)").join(", ");
+                const params = adminUsers.flatMap((u) => [
+                    u.id,
+                    "New Student Concern Raised",
+                    `A concern was raised for unmentored allocation ${allocation.allocation_code || allocationId} (${allocation.project_title}).`,
+                ]);
+                await connection.execute(
+                    `INSERT INTO notifications (recipient_user_id, title, message) VALUES ${placeholders}`,
+                    params
+                );
+            }
+        }
 
         await connection.commit();
 
@@ -160,6 +178,9 @@ export const submitConcern = async ({
             projectTitle: allocation.project_title,
             projectCode: allocation.project_code,
             category,
+            reasonSummary,
+            detailedExplanation,
+            attachmentUrl: attachmentUrl || null,
             status: "PENDING_REVIEW",
             submittedAt: new Date().toISOString(),
         };
@@ -212,48 +233,51 @@ export const listConcerns = async (filters, actorUser) => {
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
-    // Count
-    const [countRows] = await db.execute(
-        `SELECT COUNT(*) AS total FROM student_concerns sc
-         INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
-         INNER JOIN project_ideas pi ON pi.id = pa.project_id
-         INNER JOIN users stu ON stu.id = sc.student_id
-         ${whereSql}`,
-        params
-    );
-    const total = Number(countRows[0]?.total || 0);
+    // Count and fetch in parallel
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 10));
+    const safeOffset = Math.max(0, Number(offset) || 0);
 
-    // Fetch
-    const [rows] = await db.execute(
-        `SELECT
-            sc.id,
-            sc.allocation_id AS allocationId,
-            pa.allocation_code AS allocationCode,
-            sc.student_id AS studentId,
-            stu.name AS studentName,
-            stu.college_id AS collegeId,
-            sc.faculty_id AS facultyId,
-            fac.name AS facultyName,
-            sc.category,
-            sc.reason_summary AS reasonSummary,
-            sc.detailed_explanation AS detailedExplanation,
-            sc.attachment_url AS attachmentUrl,
-            sc.status,
-            sc.submitted_at AS submittedAt,
-            sc.resolved_at AS resolvedAt,
-            pi.id AS projectId,
-            pi.project_code AS projectCode,
-            pi.title AS projectTitle
-         FROM student_concerns sc
-         INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
-         INNER JOIN project_ideas pi ON pi.id = pa.project_id
-         INNER JOIN users stu ON stu.id = sc.student_id
-         INNER JOIN users fac ON fac.id = sc.faculty_id
-         ${whereSql}
-         ORDER BY sc.submitted_at DESC, sc.id DESC
-         LIMIT ? OFFSET ?`,
-        [...params, limit, offset]
-    );
+    const [[countRows], [rows]] = await Promise.all([
+        db.execute(
+            `SELECT COUNT(*) AS total FROM student_concerns sc
+             INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
+             INNER JOIN project_ideas pi ON pi.id = pa.project_id
+             INNER JOIN users stu ON stu.id = sc.student_id
+             ${whereSql}`,
+            params
+        ),
+        db.execute(
+            `SELECT
+                sc.id,
+                sc.allocation_id AS allocationId,
+                pa.allocation_code AS allocationCode,
+                sc.student_id AS studentId,
+                stu.name AS studentName,
+                stu.college_id AS collegeId,
+                sc.faculty_id AS facultyId,
+                fac.name AS facultyName,
+                sc.category,
+                sc.reason_summary AS reasonSummary,
+                sc.detailed_explanation AS detailedExplanation,
+                sc.attachment_url AS attachmentUrl,
+                sc.status,
+                sc.submitted_at AS submittedAt,
+                sc.resolved_at AS resolvedAt,
+                pi.id AS projectId,
+                pi.project_code AS projectCode,
+                pi.title AS projectTitle
+             FROM student_concerns sc
+             INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
+             INNER JOIN project_ideas pi ON pi.id = pa.project_id
+             INNER JOIN users stu ON stu.id = sc.student_id
+             LEFT JOIN users fac ON fac.id = sc.faculty_id
+             ${whereSql}
+             ORDER BY sc.submitted_at DESC, sc.id DESC
+             LIMIT ${safeLimit} OFFSET ${safeOffset}`,
+            params
+        )
+    ]);
+    const total = Number(countRows[0]?.total || 0);
 
     return {
         concerns: rows,
@@ -296,7 +320,7 @@ export const getConcernById = async (concernId, actorUser) => {
          INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
          INNER JOIN project_ideas pi ON pi.id = pa.project_id
          INNER JOIN users stu ON stu.id = sc.student_id
-         INNER JOIN users fac ON fac.id = sc.faculty_id
+         LEFT JOIN users fac ON fac.id = sc.faculty_id
          WHERE sc.id = ?
          LIMIT 1`,
         [concernId]
@@ -471,7 +495,7 @@ export const reassignProject = async ({
 
         // Verify the new project exists and is approved
         const [projectRows] = await connection.execute(
-            `SELECT id, project_code, title, approval_status, availability_status, faculty_id
+            `SELECT id, project_code, title, approval_status, availability_status, allow_multiple_teams, faculty_id
              FROM project_ideas
              WHERE id = ?
              LIMIT 1 FOR UPDATE`,
@@ -487,15 +511,12 @@ export const reassignProject = async ({
             throw new AppError("The new project is not approved for allocation.", 400);
         }
 
-        if (newProject.availability_status !== "AVAILABLE") {
+        if (!newProject.allow_multiple_teams && newProject.availability_status !== "AVAILABLE") {
             throw new AppError("The new project is not available for assignment.", 409);
         }
 
-        // Determine the new faculty (default to project's faculty if not specified)
-        const resolvedFacultyId = newFacultyId || newProject.faculty_id;
-        if (!resolvedFacultyId) {
-            throw new AppError("No faculty supervisor available for the new project.", 400);
-        }
+        // Determine the new faculty (allow null if neither explicit nor project faculty exists)
+        const resolvedFacultyId = newFacultyId ?? newProject.faculty_id ?? null;
 
         // Determine target type and ID from the original allocation
         const targetType = concern.target_type;
@@ -611,11 +632,13 @@ export const reassignProject = async ({
             milestoneParams
         );
 
-        // Update new project availability
-        await connection.execute(
-            `UPDATE project_ideas SET availability_status = 'FACULTY_ASSIGNED' WHERE id = ?`,
-            [newProjectId]
-        );
+        // Update new project availability for single-team projects
+        if (!newProject.allow_multiple_teams) {
+            await connection.execute(
+                `UPDATE project_ideas SET availability_status = 'FACULTY_ASSIGNED' WHERE id = ?`,
+                [newProjectId]
+            );
+        }
 
         // Update student/faculty profiles
         const studentIds = [];
@@ -629,7 +652,7 @@ export const reassignProject = async ({
             studentIds.push(targetId);
         }
 
-        if (studentIds.length > 0) {
+        if (studentIds.length > 0 && resolvedFacultyId) {
             const placeholders = studentIds.map(() => "?").join(", ");
             await connection.execute(
                 `UPDATE student_profiles SET assigned_faculty_id = ? WHERE user_id IN (${placeholders})`,
@@ -730,4 +753,36 @@ export const getConcernStats = async (actorUser) => {
                 ? Number(Number(s.avgResponseHours).toFixed(1))
                 : null,
     };
+};
+
+// ---------------------------------------------------------------------------
+// Export role-scoped concerns list (all matching rows, up to 2000)
+// ---------------------------------------------------------------------------
+export const listConcernsForExport = async (filters, actorUser) => {
+    const result = await listConcerns(
+        {
+            page: 1,
+            limit: 100,
+            search: filters.search,
+            status: filters.status,
+            category: filters.category,
+        },
+        actorUser
+    );
+    const allConcerns = [...(result.concerns || [])];
+    const totalPages = result.pagination?.totalPages || 1;
+    for (let page = 2; page <= Math.min(totalPages, 20); page++) {
+        const next = await listConcerns(
+            {
+                page,
+                limit: 100,
+                search: filters.search,
+                status: filters.status,
+                category: filters.category,
+            },
+            actorUser
+        );
+        allConcerns.push(...(next.concerns || []));
+    }
+    return allConcerns;
 };
