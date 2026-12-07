@@ -17,6 +17,7 @@ import {
 } from "../../components/project-ideas/Badges";
 import ConfirmModal from "../../components/project-ideas/ConfirmModal";
 import Toast from "../../components/project-ideas/Toast";
+import formatStatusLabel from "../../utils/formatLabel";
 
 const roleLabels = { ADMIN: "Admin", FACULTY: "Faculty", STUDENT: "Student" };
 
@@ -154,7 +155,7 @@ function ProjectDetails() {
                         className="mb-2 flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-500 transition hover:text-[#23418F]"
                     >
                         <ArrowLeft size={15} />
-                        Back to {roleLabels[role]} Projects
+                        Back to {roleLabels[role] || formatStatusLabel(role)} Projects
                     </button>
                     <p className="font-mono text-[12px] font-semibold text-[#23418F]">
                         {project.project_code}

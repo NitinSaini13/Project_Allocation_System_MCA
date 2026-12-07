@@ -1,3 +1,5 @@
+import formatStatusLabel from "../../utils/formatLabel";
+
 const approvalStyles = {
     APPROVED: "bg-emerald-50 text-emerald-700 ring-emerald-200",
     PENDING_REVIEW: "bg-amber-50 text-amber-700 ring-amber-200",
@@ -11,8 +13,15 @@ const availabilityStyles = {
 };
 
 const difficultyStyles = {
+    EASY: "bg-emerald-50 text-emerald-700 ring-emerald-200",
     INTERMEDIATE: "bg-violet-50 text-violet-700 ring-violet-200",
     ADVANCED: "bg-rose-50 text-rose-700 ring-rose-200",
+};
+
+const difficultyLabels = {
+    EASY: "Easy",
+    INTERMEDIATE: "Intermediate",
+    ADVANCED: "Advanced",
 };
 
 const contributorStyles = {
@@ -24,13 +33,10 @@ const contributorStyles = {
 const baseBadge =
     "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap";
 
-const label = (value, fallback) =>
-    value ? String(value).replace(/_/g, " ") : fallback;
-
 export function ApprovalBadge({ status }) {
     return (
         <span className={`${baseBadge} ${approvalStyles[status] || approvalStyles.PENDING_REVIEW}`}>
-            {label(status, "PENDING REVIEW")}
+            {formatStatusLabel(status, "Pending Review")}
         </span>
     );
 }
@@ -38,7 +44,7 @@ export function ApprovalBadge({ status }) {
 export function AvailabilityPill({ status }) {
     return (
         <span className={`${baseBadge} ${availabilityStyles[status] || availabilityStyles.AVAILABLE}`}>
-            {label(status, "AVAILABLE")}
+            {formatStatusLabel(status, "Available")}
         </span>
     );
 }
@@ -46,7 +52,7 @@ export function AvailabilityPill({ status }) {
 export function DifficultyBadge({ difficulty }) {
     return (
         <span className={`${baseBadge} ${difficultyStyles[difficulty] || difficultyStyles.INTERMEDIATE}`}>
-            {label(difficulty, "INTERMEDIATE")}
+            {difficultyLabels[difficulty] || formatStatusLabel(difficulty, "Intermediate")}
         </span>
     );
 }
@@ -54,7 +60,7 @@ export function DifficultyBadge({ difficulty }) {
 export function ContributorBadge({ type }) {
     return (
         <span className={`${baseBadge} ${contributorStyles[type] || contributorStyles.ADMIN}`}>
-            {type || "ADMIN"}
+            {formatStatusLabel(type, "Admin")}
         </span>
     );
 }

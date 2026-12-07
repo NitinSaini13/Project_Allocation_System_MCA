@@ -10,6 +10,7 @@ import {
     createProjectIdea,
     updateProjectIdea,
     updateProjectAvailability,
+    updateProjectMultiTeam,
     changeProjectStatus,
 } from "../controllers/projectController.js";
 
@@ -56,6 +57,15 @@ router.patch(
     authorizeRoles("ADMIN"),
     doubleCsrfProtection,
     updateProjectAvailability
+);
+
+// Toggle multi-team eligibility — Admin & Faculty (via Project Ideas page).
+router.patch(
+    "/:id/multi-team",
+    authenticateUser,
+    authorizeRoles("ADMIN", "FACULTY"),
+    doubleCsrfProtection,
+    updateProjectMultiTeam
 );
 
 // Approve / reject / status update — Admin & Faculty only.

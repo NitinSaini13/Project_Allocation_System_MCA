@@ -93,19 +93,19 @@ export const requestPasswordSetupOrReset=async(identifier) => {
         await sendEmail({
             to: user.email,
             subject: isFirstActivation
-                ? "ProjectHub - Activate Your Account"
-                : "ProjectHub - Reset Your Password",
+                ? "Project Allocation System - Activate Your Account"
+                : "Project Allocation System - Reset Your Password",
 
             html: `
                 <h2>${isFirstActivation
-                    ? "Activate Your ProjectHub Account"
-                    : "Reset Your ProjectHub Password"}</h2>
+                    ? "Activate Your Project Allocation System Account"
+                    : "Reset Your Project Allocation System Password"}</h2>
 
                 <p>Hello ${user.name},</p>
 
                 <p>
                     ${isFirstActivation
-                        ? "Your ProjectHub account has been created. Set your password to activate it."
+                        ? "Your Project Allocation System account has been created. Set your password to activate it."
                         : "We received a request to reset your password."}
                 </p>
 

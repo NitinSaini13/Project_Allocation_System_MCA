@@ -13,6 +13,7 @@ import {
     getFacultyAnalytics,
 } from "../../services/adminAnalyticsService";
 import { useAuth } from "../../context/AuthContext";
+import formatStatusLabel from "../../utils/formatLabel";
 
 function ReportsAnalytics() {
     const { user } = useAuth();
@@ -217,7 +218,7 @@ function ReportsAnalytics() {
                                     className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 text-sm"
                                 >
                                     <span className="font-medium text-slate-700">
-                                        {item.type.replace(/_/g, " ")}
+                                        {formatStatusLabel(item.type)}
                                     </span>
                                     <span className="font-bold text-[#23418F]">
                                         {item.count}
@@ -279,7 +280,7 @@ function ReportsAnalytics() {
                                     className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 text-sm"
                                 >
                                     <span className="font-medium text-slate-700">
-                                        {item.category.replace(/_/g, " ")}
+                                        {formatStatusLabel(item.category)}
                                     </span>
                                     <span className="font-bold text-amber-700">
                                         {item.count}

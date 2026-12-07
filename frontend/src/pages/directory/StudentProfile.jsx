@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { UserRound, GraduationCap, Users, FolderKanban, Pencil, Save, X } from "lucide-react";
 import { getMyProfile, updateMyProfile } from "../../services/directoryService";
+import formatStatusLabel from "../../utils/formatLabel";
 
 const Field = ({ label, value }) => <div><p className="text-xs font-medium uppercase tracking-wide text-slate-400">{label}</p><p className="mt-1 text-sm font-semibold text-slate-800">{value || "Not available"}</p></div>;
 
@@ -17,7 +18,29 @@ export default function StudentProfile() {
         catch (e) { setError(e.response?.data?.message || "Unable to load your profile."); }
         finally { setLoading(false); }
     };
-    useEffect(() => { load(); }, []);
+    useEffect(() => {
+        let active = true;
+        getMyProfile()
+            .then((data) => {
+                if (!active) return;
+                setProfile(data.profile);
+                setForm({
+                    name: data.profile.name,
+                    mobile: data.profile.mobile || "",
+                    alternateEmail: data.profile.alternateEmail || ""
+                });
+            })
+            .catch((e) => {
+                if (!active) return;
+                setError(e.response?.data?.message || "Unable to load your profile.");
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
     const save = async (e) => {
         e.preventDefault(); setSaving(true); setError("");
         try { await updateMyProfile(form); setNotice("Your personal information has been updated."); setEditing(false); await load(); }
@@ -29,7 +52,7 @@ export default function StudentProfile() {
     const sections = [
         { title: "Academic Information", icon: GraduationCap, fields: [["College ID", profile.collegeId], ["Department", profile.department], ["Course", profile.course], ["Academic batch", profile.batch], ["Current semester", profile.semester], ["Last Excel sync", profile.excelSyncedAt ? new Date(profile.excelSyncedAt).toLocaleString() : "Not synced"]] },
         { title: "Team Information", icon: Users, fields: [["Team name", profile.teamName], ["Team code", profile.teamCode], ["Your role", profile.isTeamLeader ? "Team Leader" : profile.teamId ? "Team Member" : "Not assigned"], ["Assigned faculty", profile.assignedFacultyName]] },
-        { title: "Project Information", icon: FolderKanban, fields: [["Project title", profile.project?.projectTitle], ["Project ID", profile.project?.projectId], ["Project status", profile.project?.projectStatus], ["Allocation type", profile.project?.allocationType?.replaceAll("_", " ")]] }
+        { title: "Project Information", icon: FolderKanban, fields: [["Project title", profile.project?.projectTitle], ["Project ID", profile.project?.projectId], ["Project status", formatStatusLabel(profile.project?.projectStatus, "")], ["Allocation type", formatStatusLabel(profile.project?.allocationType, "")]] }
     ];
     return <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-blue-700">My account</p><h1 className="mt-1 text-2xl font-bold text-[#0B1B5A]">Student Profile</h1><p className="mt-1 text-sm text-slate-500">Your personal, academic, team and project information.</p></div><button onClick={()=>{setEditing(!editing);setNotice("");}} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">{editing?<><X size={16}/> Cancel</>:<><Pencil size={16}/> Edit profile</>}</button></div>

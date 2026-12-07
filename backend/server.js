@@ -12,6 +12,9 @@ import authRoutes from "./routes/authRoutes.js";
 import protectedRoutes from "./routes/protectedRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import allocationRoutes from "./routes/allocationRoutes.js";
+import projectRoutes from "./routes/projectRoutes.js";
+import concernRoutes from "./routes/concernRoutes.js";
+import alumniRoutes from "./routes/alumniRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
@@ -23,9 +26,23 @@ console.log("Loaded CLIENT_URL:", process.env.CLIENT_URL);
 app.use(helmet());
 
 // CORS configuration
+const configuredOrigins = (process.env.CLIENT_URL || "http://localhost:5173")
+    .split(",")
+    .map((u) => u.trim().replace(/\/$/, ""))
+    .filter(Boolean);
 
 app.use(cors({
-    origin: process.env.CLIENT_URL,
+    origin: (origin, callback) => {
+        const isLocalDevOrigin =
+            process.env.NODE_ENV !== "production" &&
+            typeof origin === "string" &&
+            /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+
+        if (!origin || configuredOrigins.includes(origin) || isLocalDevOrigin) {
+            return callback(null, true);
+        }
+        return callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "X-CSRF-Token"]
@@ -42,6 +59,9 @@ app.use("/api/auth", authRoutes);
 app.use("/api/protected", protectedRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/allocations", allocationRoutes);
+app.use("/api/projects", projectRoutes);
+app.use("/api/concerns", concernRoutes);
+app.use("/api/alumni", alumniRoutes);
 
 // Notifications, Admin Settings & Analytics routes - Person 7
 app.use("/api/notifications", notificationRoutes);
@@ -52,7 +72,7 @@ app.use("/api/analytics", analyticsRoutes);
 app.get("/", (req, res) => {
     res.status(200).json({
         success: true,
-        message: "ProjectHub Backend is running!"
+        message: "Project Allocation System Backend is running!"
     });
 });
 

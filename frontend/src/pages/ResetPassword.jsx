@@ -63,7 +63,7 @@ function ResetPassword() {
         </h1>
 
         <p className="mb-6 text-gray-500">
-          Create a password to activate your ProjectHub account.
+          Create a password to activate your Project Allocation System account.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">

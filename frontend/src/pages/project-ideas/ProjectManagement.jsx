@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import {
     getProjects,
@@ -7,6 +8,7 @@ import {
     updateProject,
     updateProjectStatus,
     updateProjectAvailability,
+    updateProjectMultiTeam,
 } from "../../services/projectService";
 import ProjectFilters from "../../components/project-ideas/ProjectFilters";
 import ProjectManagementTable from "../../components/project-ideas/ProjectManagementTable";
@@ -14,6 +16,7 @@ import ProjectFormModal from "../../components/project-ideas/ProjectFormModal";
 import ConfirmModal from "../../components/project-ideas/ConfirmModal";
 import Pagination from "../../components/project-ideas/Pagination";
 import Toast from "../../components/project-ideas/Toast";
+import formatStatusLabel from "../../utils/formatLabel";
 import { Plus, FolderOpen, Loader2 } from "lucide-react";
 
 const EMPTY_FILTERS = {
@@ -29,6 +32,8 @@ const roleLabels = { ADMIN: "Admin", FACULTY: "Faculty" };
 
 function ProjectManagement({ role }) {
     const { user } = useAuth();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const contributorTypeParam = searchParams.get("contributor_type") || "";
     const basePath = `/${role.toLowerCase()}/projects`;
 
     const [projects, setProjects] = useState([]);
@@ -56,6 +61,7 @@ function ProjectManagement({ role }) {
             try {
                 const response = await getProjects({
                     ...filters,
+                    contributor_type: contributorTypeParam,
                     page,
                     limit: 10,
                     role: user?.role,
@@ -78,7 +84,7 @@ function ProjectManagement({ role }) {
         return () => {
             cancelled = true;
         };
-    }, [filters, page, user, reloadKey]);
+    }, [filters, contributorTypeParam, page, user, reloadKey]);
 
     useEffect(() => {
         getLookupTags()
@@ -87,7 +93,14 @@ function ProjectManagement({ role }) {
     }, []);
 
     const handleFilterChange = (field, value) => {
-        setFilters((prev) => ({ ...prev, [field]: value }));
+        if (field === "contributor_type") {
+            const nextParams = new URLSearchParams(searchParams);
+            if (value) nextParams.set("contributor_type", value);
+            else nextParams.delete("contributor_type");
+            setSearchParams(nextParams);
+        } else {
+            setFilters((prev) => ({ ...prev, [field]: value }));
+        }
         setPage(1);
         setLoading(true);
     };
@@ -116,6 +129,13 @@ function ProjectManagement({ role }) {
 
             setFormOpen(false);
             setEditingProject(null);
+            if (payload.custom_domain) {
+                getLookupTags()
+                    .then((res) =>
+                        setLookups(res.data || { categories: [], sdgs: [], domains: [] })
+                    )
+                    .catch(() => {});
+            }
             setLoading(true);
             setReloadKey((k) => k + 1);
         } catch (err) {
@@ -129,13 +149,34 @@ function ProjectManagement({ role }) {
         try {
             setActionLoadingId(project.id);
             await updateProjectAvailability(project.id, availabilityStatus);
-            showToast(`"${project.title}" marked as ${availabilityStatus}.`);
+            showToast(`"${project.title}" marked as ${formatStatusLabel(availabilityStatus)}.`);
             setLoading(true);
             setReloadKey((k) => k + 1);
         } catch (err) {
             showToast(err.response?.data?.message || err.message || "Unable to update availability.", "error");
             setLoading(true);
             setReloadKey((k) => k + 1);
+        } finally {
+            setActionLoadingId(null);
+        }
+    };
+
+    const handleMultiTeamToggle = async (project, allowMultipleTeams) => {
+        try {
+            setActionLoadingId(project.id);
+            await updateProjectMultiTeam(project.id, allowMultipleTeams);
+            showToast(
+                allowMultipleTeams
+                    ? `Multi-team assignment enabled for "${project.title}".`
+                    : `"${project.title}" set to single-team only.`
+            );
+            setLoading(true);
+            setReloadKey((k) => k + 1);
+        } catch (err) {
+            showToast(
+                err.response?.data?.message || err.message || "Unable to update multi-team setting.",
+                "error"
+            );
         } finally {
             setActionLoadingId(null);
         }
@@ -169,10 +210,14 @@ function ProjectManagement({ role }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h1 className="text-[22px] font-bold tracking-tight text-slate-900">
-                        Project Ideas
+                        {contributorTypeParam === "ALUMNI"
+                            ? "Alumni Submitted Project Ideas"
+                            : "Project Ideas"}
                     </h1>
                     <p className="mt-0.5 text-[13px] text-slate-500">
-                        {roleLabels[role] || role} view · submit, review and manage project proposals.
+                        {contributorTypeParam === "ALUMNI"
+                            ? "Showing only project proposals submitted by alumni mentors."
+                            : `${roleLabels[role] || formatStatusLabel(role)} view · submit, review and manage project proposals.`}
                     </p>
                 </div>
                 <button
@@ -191,10 +236,11 @@ function ProjectManagement({ role }) {
             {/* Filters */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <ProjectFilters
-                    filters={filters}
+                    filters={{ ...filters, contributor_type: contributorTypeParam }}
                     onFilterChange={handleFilterChange}
                     lookups={lookups}
                     showApprovalStatus
+                    showContributorType
                 />
             </div>
 
@@ -232,6 +278,7 @@ function ProjectManagement({ role }) {
                                 setFormOpen(true);
                             }}
                             onAvailabilityChange={handleAvailabilityChange}
+                            onMultiTeamToggle={handleMultiTeamToggle}
                             onApprove={(project) =>
                                 setStatusAction({ project, nextStatus: "APPROVED" })
                             }

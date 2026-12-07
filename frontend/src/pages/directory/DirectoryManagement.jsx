@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, Plus, Search, Upload, Users, X, RefreshCw } from "lucide-react";
 import { createDirectoryUser, getDirectory, importDirectory, updateDirectoryUser, exportDirectory } from "../../services/directoryService";
+import formatStatusLabel from "../../utils/formatLabel";
 
 const emptyForm = { name: "", email: "", collegeId: "", mobile: "", batch: "2025-27", department: "MCA Department", course: "MCA", semester: "3", section: "", designation: "", status: "ACTIVE" };
 
@@ -28,13 +29,38 @@ export default function DirectoryManagement({ role }) {
         catch (e) { setError(e.response?.data?.message || "Unable to load directory."); }
         finally { setLoading(false); }
     };
-    useEffect(() => { load(); }, [role, search, status, batch, department, page]);
-    useEffect(() => { setPage(1); }, [search, status, batch, department, role]);
+    useEffect(() => {
+        let active = true;
+        getDirectory(role, { search, status, batch, department, page, limit: 10 })
+            .then((result) => {
+                if (!active) return;
+                setError("");
+                setRows(result.users || []);
+                setSummary(result.summary || { total: result.pagination?.total || 0, active: 0, pendingActivation: 0 });
+                setPagination(result.pagination || { page, limit: 10, total: (result.users || []).length, totalPages: 1 });
+            })
+            .catch((e) => {
+                if (!active) return;
+                setError(e.response?.data?.message || "Unable to load directory.");
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, [role, search, status, batch, department, page]);
 
     const openAdd = () => { setEditing(null); setForm(emptyForm); setModal(true); };
     const openEdit = (row) => {
         setEditing(row);
-        setForm({ ...emptyForm, ...row, collegeId: row.collegeId || "", status: row.status || "ACTIVE" });
+        setForm({
+            ...emptyForm,
+            ...row,
+            department: row.department || row.facultyDepartment || emptyForm.department,
+            collegeId: row.collegeId || "",
+            status: row.status || "ACTIVE"
+        });
         setModal(true);
     };
     const submit = async (e) => {
@@ -77,22 +103,50 @@ export default function DirectoryManagement({ role }) {
         </div>
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
-                <div className="relative min-w-[220px] flex-1"><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search name, email or College ID" className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-blue-400"/></div>
-                <select value={status} onChange={e=>setStatus(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="PENDING_ACTIVATION">Pending activation</option><option value="ON_LEAVE">On leave</option><option value="INACTIVE">Inactive</option></select>
-                {isStudent ? <select value={batch} onChange={e=>setBatch(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All batches</option><option value="2025-27">2025-27</option><option value="2024-26">2024-26</option></select> : <select value={department} onChange={e=>setDepartment(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All departments</option><option value="MCA Department">MCA Department</option></select>}
+                <div className="relative min-w-[220px] flex-1"><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input value={search} onChange={e=>{ setSearch(e.target.value); setPage(1); }} placeholder="Search name, email or College ID" className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-blue-400"/></div>
+                <select value={status} onChange={e=>{ setStatus(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="PENDING_ACTIVATION">Pending Activation</option><option value="ON_LEAVE">On Leave</option><option value="INACTIVE">Inactive</option></select>
+                {isStudent ? <select value={batch} onChange={e=>{ setBatch(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All batches</option><option value="2025-27">2025-27</option><option value="2024-26">2024-26</option></select> : <select value={department} onChange={e=>{ setDepartment(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All departments</option><option value="MCA Department">MCA Department</option></select>}
                 <button onClick={load} className="rounded-xl border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-50" title="Refresh"><RefreshCw size={17}/></button>
             </div>
             {loading ? <div className="p-12 text-center text-sm text-slate-500">Loading directory…</div> : rows.length === 0 ? <div className="p-12 text-center"><Users className="mx-auto text-slate-300" size={30}/><p className="mt-3 font-semibold text-slate-700">No records found</p><p className="mt-1 text-sm text-slate-500">Try another search or add a new record.</p></div> :
-            <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{["Name / College ID","Email","Academic / Department","Faculty / Designation","Status","Action"].map(h=><th key={h} className="px-5 py-3 font-semibold">{h}</th>)}</tr></thead>
-                <tbody className="divide-y divide-slate-100">{rows.map(r=><tr key={r.id} className="hover:bg-slate-50/70">
+            <div className="overflow-x-auto"><table className="w-full min-w-[920px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{(isStudent
+                    ? [
+                        { label: "Name / College ID", cls: "" },
+                        { label: "Email", cls: "" },
+                        { label: "Academic & Project", cls: "" },
+                        { label: "Assigned Faculty", cls: "" },
+                        { label: "Status", cls: "" },
+                        { label: "Action", cls: "text-right" }
+                    ]
+                    : [
+                        { label: "Name / College ID", cls: "" },
+                        { label: "Email", cls: "" },
+                        { label: "Department & Designation", cls: "" },
+                        { label: "Supervision Load", cls: "" },
+                        { label: "Status", cls: "" },
+                        { label: "Action", cls: "text-right" }
+                    ]
+                ).map(col=><th key={col.label} className={`whitespace-nowrap px-5 py-3 align-middle font-semibold ${col.cls}`}>{col.label}</th>)}</tr></thead>
+                <tbody className="divide-y divide-slate-100">{rows.map(r=>{
+                    const rawStatus = isStudent
+                        ? r.allocationStatus || (r.status === "PENDING_ACTIVATION" ? "PENDING_ACTIVATION" : "NOT_SELECTED")
+                        : r.status;
+                    const statusBadgeClass =
+                        rawStatus === "ACTIVE" || rawStatus === "IN_PROGRESS" || rawStatus === "ASSIGNED" || rawStatus === "COMPLETED"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : rawStatus === "PENDING_ACTIVATION" || rawStatus === "PENDING_APPROVAL" || rawStatus === "ON_LEAVE"
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-slate-100 text-slate-600";
+                    return <tr key={r.id} className="align-top hover:bg-slate-50/70">
                     <td className="px-5 py-4"><p className="font-semibold text-slate-900">{r.name}</p><p className="mt-1 text-xs text-slate-500">{r.collegeId}</p></td>
                     <td className="px-5 py-4 text-slate-600">{r.email}</td>
                     <td className="px-5 py-4 text-slate-600">{isStudent ? <>{r.batch || "—"} · Sem {r.semester || "—"}<p className="text-xs text-slate-400">{r.department || "MCA Department"} · {r.course || "MCA"}</p><p className="text-xs text-slate-400">{r.selectedProject || "No project selected"}</p></> : <>{r.facultyDepartment || "MCA Department"}<p className="text-xs text-slate-400">{r.designation || "Designation not set"}</p></>}</td>
                     <td className="px-5 py-4 text-slate-600">{isStudent ? (r.assignedFacultyName || "Not assigned") : `${r.supervisedProjects || 0} projects · ${r.guidedStudents || 0} students guided`}</td>
-                    <td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${r.status==="ACTIVE"?"bg-emerald-50 text-emerald-700":r.status==="PENDING_ACTIVATION"?"bg-amber-50 text-amber-700":"bg-slate-100 text-slate-600"}`}>{isStudent ? (r.allocationStatus || (r.status === "PENDING_ACTIVATION" ? "Pending activation" : "Not selected")).replaceAll("_"," ") : (r.status || "").replaceAll("_"," ")}</span></td>
-                    <td className="px-5 py-4"><button onClick={()=>openEdit(r)} className="font-semibold text-blue-700 hover:underline">Edit</button></td>
-                </tr>)}</tbody>
+                    <td className="px-5 py-4 whitespace-nowrap"><span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadgeClass}`}>{formatStatusLabel(rawStatus, "Not Selected")}</span></td>
+                    <td className="px-5 py-4 text-right whitespace-nowrap"><button onClick={()=>openEdit(r)} className="font-semibold text-blue-700 hover:underline">Edit</button></td>
+                </tr>;
+                })}</tbody>
             </table></div>}
             {!loading && pagination.totalPages > 1 && <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-600">
                 <span>Page {pagination.page} of {pagination.totalPages} · {pagination.total} records</span>
@@ -108,7 +162,7 @@ export default function DirectoryManagement({ role }) {
                 <div className="grid gap-4 sm:grid-cols-2">
                     {[["Full name","name"],["Email address","email"],["College ID","collegeId"],["Mobile number","mobile"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input required={["name","email","collegeId"].includes(key)} type={key==="email"?"email":"text"} value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}
                     {isStudent ? <>{[["Batch","batch"],["Semester","semester"],["Section","section"],["Department","department"],["Course","course"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}</> : <>{[["Department","department"],["Designation","designation"],["Room number","roomNo"],["Extension","extensionNo"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}</>}
-                    {editing && <label className="text-sm font-medium text-slate-700">Account status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option value="ACTIVE">Active</option><option value="ON_LEAVE">On leave</option><option value="INACTIVE">Inactive</option><option value="PENDING_ACTIVATION">Pending activation</option></select></label>}
+                    {editing && <label className="text-sm font-medium text-slate-700">Account status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option value="ACTIVE">Active</option><option value="ON_LEAVE">On Leave</option><option value="INACTIVE">Inactive</option><option value="PENDING_ACTIVATION">Pending Activation</option></select></label>}
                 </div>
                 {!editing && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-800">A user account will be provisioned through the existing authentication service. The user can activate it using the email link.</p>}
                 <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={()=>setModal(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold">Cancel</button><button disabled={saving} className="rounded-xl bg-[#23418F] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{saving?"Saving…":"Save record"}</button></div>

@@ -76,23 +76,24 @@ export const getUserNotifications = async (
         ? "WHERE recipient_user_id = ? AND is_read = FALSE"
         : "WHERE recipient_user_id = ?";
 
-    const [rows] = await db.execute(
-        `SELECT id, recipient_user_id, title, message, is_read, created_at
-         FROM notifications
-         ${whereClause}
-         ORDER BY created_at DESC, id DESC
-         LIMIT ${safeLimit} OFFSET ${safeOffset}`,
-        [userId]
-    );
-
-    const [countRows] = await db.execute(
-        `SELECT
-            COUNT(*) AS totalCount,
-            SUM(CASE WHEN is_read = FALSE THEN 1 ELSE 0 END) AS unreadCount
-         FROM notifications
-         WHERE recipient_user_id = ?`,
-        [userId]
-    );
+    const [[rows], [countRows]] = await Promise.all([
+        db.execute(
+            `SELECT id, recipient_user_id, title, message, is_read, created_at
+             FROM notifications
+             ${whereClause}
+             ORDER BY created_at DESC, id DESC
+             LIMIT ${safeLimit} OFFSET ${safeOffset}`,
+            [userId]
+        ),
+        db.execute(
+            `SELECT
+                COUNT(*) AS totalCount,
+                SUM(CASE WHEN is_read = FALSE THEN 1 ELSE 0 END) AS unreadCount
+             FROM notifications
+             WHERE recipient_user_id = ?`,
+            [userId]
+        )
+    ]);
 
     return {
         notifications: rows.map((row) => ({

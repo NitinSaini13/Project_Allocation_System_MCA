@@ -17,8 +17,10 @@ const db = mysql.createPool({
     ssl: useSsl ? { minVersion: "TLSv1.2", rejectUnauthorized: true } : undefined,
 
     waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0
+    connectionLimit: 20,
+    queueLimit: 0,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000
 });
 
 const connectDB = async () => {

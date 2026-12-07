@@ -49,6 +49,7 @@ const applyMockFilters = (projects, params = {}) => {
         sdg_id,
         domain_id,
         difficulty,
+        contributor_type,
         approval_status,
         availability_status,
         role,
@@ -71,6 +72,7 @@ const applyMockFilters = (projects, params = {}) => {
         if (sdg_id && project.sdg_id !== Number(sdg_id)) return false;
         if (domain_id && project.domain_id !== Number(domain_id)) return false;
         if (difficulty && project.difficulty !== difficulty) return false;
+        if (contributor_type && project.contributor_type !== contributor_type) return false;
         if (approval_status && project.approval_status !== approval_status) return false;
         if (availability_status && project.availability_status !== availability_status) return false;
 
@@ -171,12 +173,29 @@ export const createProject = async (payload) => {
             alumni_id: contributorType === "ALUMNI" ? contributorId : null,
             category_id: Number(payload.category_id),
             sdg_id: Number(payload.sdg_id),
-            domain_id: Number(payload.domain_id),
+            domain_id:
+                payload.domain_id === "OTHER" && payload.custom_domain
+                    ? (() => {
+                          const name = String(payload.custom_domain).trim();
+                          let found = MOCK_LOOKUP_TAGS.domains.find(
+                              (d) => d.name.toLowerCase() === name.toLowerCase()
+                          );
+                          if (!found) {
+                              found = {
+                                  id: Date.now(),
+                                  name,
+                                  code: name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").slice(0, 32),
+                              };
+                              MOCK_LOOKUP_TAGS.domains.push(found);
+                          }
+                          return found.id;
+                      })()
+                    : Number(payload.domain_id),
             difficulty: payload.difficulty,
             approval_status: "PENDING_REVIEW",
             availability_status: "AVAILABLE",
             allow_multiple_teams: Boolean(
-                payload.allow_multiple_teams ?? payload.multi_team_eligible ?? true
+                payload.allow_multiple_teams ?? payload.multi_team_eligible ?? false
             ),
             tags: Array.isArray(payload.tags) ? payload.tags : [],
             created_at: new Date().toISOString(),
@@ -211,7 +230,24 @@ export const updateProject = async (id, payload) => {
             description: payload.description,
             category_id: Number(payload.category_id),
             sdg_id: Number(payload.sdg_id),
-            domain_id: Number(payload.domain_id),
+            domain_id:
+                payload.domain_id === "OTHER" && payload.custom_domain
+                    ? (() => {
+                          const name = String(payload.custom_domain).trim();
+                          let found = MOCK_LOOKUP_TAGS.domains.find(
+                              (d) => d.name.toLowerCase() === name.toLowerCase()
+                          );
+                          if (!found) {
+                              found = {
+                                  id: Date.now(),
+                                  name,
+                                  code: name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").slice(0, 32),
+                              };
+                              MOCK_LOOKUP_TAGS.domains.push(found);
+                          }
+                          return found.id;
+                      })()
+                    : Number(payload.domain_id),
             difficulty: payload.difficulty,
             allow_multiple_teams: Boolean(
                 payload.allow_multiple_teams ?? payload.multi_team_eligible ?? project.allow_multiple_teams
@@ -254,6 +290,34 @@ export const updateProjectAvailability = async (id, availabilityStatus) => {
 
     const response = await api.patch(`/projects/${id}/availability`, {
         availability_status: availabilityStatus,
+    });
+    return response.data;
+};
+
+export const updateProjectMultiTeam = async (id, allowMultipleTeams) => {
+    if (USE_MOCK) {
+        await delay(250);
+        const project = mockProjects.find((p) => p.id === Number(id));
+
+        if (!project) {
+            const error = new Error("Project not found.");
+            error.status = 404;
+            throw error;
+        }
+
+        project.allow_multiple_teams = Boolean(allowMultipleTeams);
+
+        return {
+            success: true,
+            message: allowMultipleTeams
+                ? "Multi-team assignment enabled for this project."
+                : "Project restricted to a single team.",
+            data: enrichProject({ ...project, tags: [...project.tags] }),
+        };
+    }
+
+    const response = await api.patch(`/projects/${id}/multi-team`, {
+        allow_multiple_teams: Boolean(allowMultipleTeams),
     });
     return response.data;
 };

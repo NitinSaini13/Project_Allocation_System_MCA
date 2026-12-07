@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CheckCircle2, AlertCircle } from "lucide-react";
 
@@ -14,7 +14,12 @@ const textareaClass =
 const labelClass =
     "mb-1.5 block text-[12px] font-semibold text-slate-700";
 
-const DIFFICULTIES = ["INTERMEDIATE", "ADVANCED"];
+const DIFFICULTIES = [
+    { value: "EASY", label: "Easy" },
+    { value: "INTERMEDIATE", label: "Intermediate" },
+    { value: "ADVANCED", label: "Advanced" },
+];
+const DIFFICULTY_VALUES = DIFFICULTIES.map((d) => d.value);
 
 function AlumniInvitationPage() {
     const [searchParams] = useSearchParams();
@@ -39,9 +44,9 @@ function AlumniInvitationPage() {
         category_id: "",
         sdg_id: "",
         domain_id: "",
+        custom_domain: "",
         difficulty: "INTERMEDIATE",
         tags: [],
-        allow_multiple_teams: true,
     });
 
     const [errors, setErrors] = useState({});
@@ -110,9 +115,11 @@ function AlumniInvitationPage() {
 
         if (!form.domain_id) {
             next.domain_id = "Domain is required.";
+        } else if (form.domain_id === "OTHER" && !form.custom_domain.trim()) {
+            next.custom_domain = "Please specify the custom domain.";
         }
 
-        if (!DIFFICULTIES.includes(form.difficulty)) {
+        if (!DIFFICULTY_VALUES.includes(form.difficulty)) {
             next.difficulty = "Invalid difficulty.";
         }
 
@@ -134,10 +141,16 @@ function AlumniInvitationPage() {
                 description: form.description.trim(),
                 category_id: Number(form.category_id),
                 sdg_id: Number(form.sdg_id),
-                domain_id: Number(form.domain_id),
+                domain_id:
+                    form.domain_id === "OTHER"
+                        ? "OTHER"
+                        : Number(form.domain_id),
+                custom_domain:
+                    form.domain_id === "OTHER"
+                        ? form.custom_domain.trim()
+                        : undefined,
                 difficulty: form.difficulty,
                 tags: form.tags,
-                allow_multiple_teams: form.allow_multiple_teams,
             };
 
             const response = await api.post(
@@ -194,7 +207,7 @@ function AlumniInvitationPage() {
                     </p>
 
                     <p className="mt-2 text-xs text-slate-500">
-                        Your project idea is now pending review by the ProjectHub team.
+                        Your project idea is now pending review by the Project Allocation System team.
                     </p>
                 </div>
             </div>
@@ -229,7 +242,7 @@ function AlumniInvitationPage() {
                 {/* Header */}
                 <div className="mb-6 text-center">
                     <h1 className="text-2xl font-bold text-[#23418F]">
-                        ProjectHub Alumni Portal
+                        Project Allocation System Alumni Portal
                     </h1>
 
                     <p className="mt-2 text-sm text-slate-500">
@@ -395,6 +408,7 @@ function AlumniInvitationPage() {
                                     >
                                         <option value="">Select domain</option>
                                         {selectOptions(lookups.domains)}
+                                        <option value="OTHER">Other</option>
                                     </select>
 
                                     {errors.domain_id && (
@@ -404,6 +418,30 @@ function AlumniInvitationPage() {
                                     )}
                                 </div>
                             </div>
+
+                            {form.domain_id === "OTHER" && (
+                                <div>
+                                    <label htmlFor="alumni-custom-domain" className={labelClass}>
+                                        Custom Domain <span className="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        id="alumni-custom-domain"
+                                        type="text"
+                                        maxLength={100}
+                                        value={form.custom_domain}
+                                        onChange={(e) =>
+                                            setField("custom_domain", e.target.value)
+                                        }
+                                        placeholder="Enter custom domain (e.g. Cybersecurity)"
+                                        className={inputClass}
+                                    />
+                                    {errors.custom_domain && (
+                                        <p className="mt-1 text-[11px] text-red-600">
+                                            {errors.custom_domain}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
 
                             {/* Difficulty */}
                             <div>
@@ -420,8 +458,8 @@ function AlumniInvitationPage() {
                                     className={inputClass}
                                 >
                                     {DIFFICULTIES.map((d) => (
-                                        <option key={d} value={d}>
-                                            {d}
+                                        <option key={d.value} value={d.value}>
+                                            {d.label}
                                         </option>
                                     ))}
                                 </select>
@@ -438,31 +476,6 @@ function AlumniInvitationPage() {
                                     onChange={(tags) => setField("tags", tags)}
                                 />
                             </div>
-
-                            {/* Multi-team */}
-                            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-                                <span>
-                                    <span className="block text-[13px] font-semibold text-slate-800">
-                                        Multi-team eligible
-                                    </span>
-
-                                    <span className="block text-[11px] text-slate-500">
-                                        Allow more than one team to work on this project.
-                                    </span>
-                                </span>
-
-                                <input
-                                    type="checkbox"
-                                    checked={form.allow_multiple_teams}
-                                    onChange={(e) =>
-                                        setField(
-                                            "allow_multiple_teams",
-                                            e.target.checked
-                                        )
-                                    }
-                                    className="h-5 w-5 cursor-pointer accent-[#23418F]"
-                                />
-                            </label>
                         </div>
 
                         {/* Footer */}
@@ -479,7 +492,7 @@ function AlumniInvitationPage() {
                 </div>
 
                 <p className="mt-4 text-center text-[11px] text-slate-400">
-                    ProjectHub Alumni Engagement Portal
+                    Project Allocation System Alumni Engagement Portal
                 </p>
             </div>
         </div>

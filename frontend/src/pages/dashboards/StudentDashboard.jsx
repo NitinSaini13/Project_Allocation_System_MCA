@@ -163,7 +163,8 @@ function StudentDashboard() {
                                 )}
                                 {allocation.difficulty && (
                                     <span className="rounded-lg bg-white/10 px-2.5 py-1 font-medium text-blue-50">
-                                        {allocation.difficulty}
+                                        {allocation.difficulty.charAt(0).toUpperCase() +
+                                            allocation.difficulty.slice(1).toLowerCase()}
                                     </span>
                                 )}
                                 {allocation.techStack?.map((tech) => (

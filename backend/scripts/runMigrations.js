@@ -49,6 +49,29 @@ const runMigrations = async () => {
             await connection.query(await fs.readFile(migrationPath, "utf8"));
         }
 
+        const [alumniExpiryCol] = await connection.query(
+            `SELECT 1 FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'alumni' AND column_name = 'invite_expires_at' LIMIT 1`,
+            [dbName]
+        );
+        if (!alumniExpiryCol.length) {
+            await connection.query(
+                `ALTER TABLE alumni ADD COLUMN invite_expires_at DATETIME NULL AFTER invite_token`
+            );
+        }
+
+        const [difficultyCol] = await connection.query(
+            `SELECT COLUMN_TYPE AS columnType
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'project_ideas' AND column_name = 'difficulty' LIMIT 1`,
+            [dbName]
+        );
+        if (difficultyCol.length && !String(difficultyCol[0].columnType || "").includes("EASY")) {
+            await connection.query(
+                `ALTER TABLE project_ideas MODIFY COLUMN difficulty ENUM('EASY', 'INTERMEDIATE', 'ADVANCED') NOT NULL DEFAULT 'INTERMEDIATE'`
+            );
+        }
+
         const [tables] = await connection.query("SHOW TABLES");
         const tableNames = tables.map((row) => Object.values(row)[0]);
         console.log(`Migration succeeded on '${dbName}'. Tables (${tableNames.length}):`);

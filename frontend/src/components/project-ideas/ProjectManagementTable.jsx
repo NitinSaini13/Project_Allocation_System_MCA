@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Eye, CheckCircle2, XCircle, Pencil } from "lucide-react";
+import { Eye, CheckCircle2, XCircle, Pencil, Users } from "lucide-react";
 
 import {
     ApprovalBadge,
@@ -8,6 +8,7 @@ import {
     ContributorBadge,
     LookupBadge,
 } from "./Badges";
+import formatStatusLabel from "../../utils/formatLabel";
 
 const AVAILABILITY_OPTIONS = ["AVAILABLE", "FACULTY_ASSIGNED", "SELECTED"];
 
@@ -28,6 +29,7 @@ function ProjectManagementTable({
     onApprove,
     onReject,
     onAvailabilityChange,
+    onMultiTeamToggle,
     actionLoadingId,
 }) {
     const navigate = useNavigate();
@@ -57,6 +59,7 @@ function ProjectManagementTable({
                         <th className="px-5 py-3">Difficulty</th>
                         <th className="px-5 py-3">Approval</th>
                         <th className="px-5 py-3">Availability</th>
+                        <th className="px-5 py-3">Multi-Team</th>
                         <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                 </thead>
@@ -97,13 +100,36 @@ function ProjectManagementTable({
                                     >
                                         {AVAILABILITY_OPTIONS.map((status) => (
                                             <option key={status} value={status}>
-                                                {status}
+                                                {formatStatusLabel(status)}
                                             </option>
                                         ))}
                                     </select>
                                 ) : (
                                     <AvailabilityPill status={project.availability_status} />
                                 )}
+                            </td>
+                            <td className="px-5 py-3">
+                                {(() => {
+                                    const isMulti = Boolean(
+                                        project.allow_multiple_teams ?? project.multi_team_eligible
+                                    );
+                                    return (
+                                        <button
+                                            type="button"
+                                            disabled={actionLoadingId === project.id}
+                                            onClick={() => onMultiTeamToggle(project, !isMulti)}
+                                            title="Toggle whether multiple teams can take this project"
+                                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition disabled:opacity-50 ${
+                                                isMulti
+                                                    ? "border-blue-200 bg-[#EDF3FF] text-[#23418F] hover:bg-blue-100"
+                                                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                                            }`}
+                                        >
+                                            <Users size={12} />
+                                            {isMulti ? "Multi-Team" : "Single Team"}
+                                        </button>
+                                    );
+                                })()}
                             </td>
                             <td className="px-5 py-3">
                                 <div className="flex items-center justify-end gap-1.5">

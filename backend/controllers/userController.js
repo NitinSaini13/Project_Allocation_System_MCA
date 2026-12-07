@@ -42,11 +42,23 @@ export const createInternalUser = async (req, res) => {
             );
         }
 
-        await requestPasswordSetupOrReset(createdUser.email);
+        let emailDelivered = true;
+        try {
+            await requestPasswordSetupOrReset(createdUser.email);
+        } catch (emailError) {
+            emailDelivered = false;
+            console.warn(
+                `Activation email skipped for ${createdUser.email}:`,
+                emailError.message
+            );
+        }
 
         return res.status(201).json({
             success: true,
-            message: "Account created and activation email sent.",
+            emailDelivered,
+            message: emailDelivered
+                ? "Account created and activation email sent."
+                : "Account created. Activation email could not be sent (SMTP not configured).",
             user: createdUser
         });
 
@@ -774,15 +786,54 @@ export const listTeams = async (req, res) => {
              FROM teams t JOIN users l ON l.id=t.leader_student_id
              LEFT JOIN users f ON f.id=t.assigned_faculty_id
              LEFT JOIN team_members tm ON tm.team_id=t.id
-             GROUP BY t.id ORDER BY t.created_at DESC`
+             GROUP BY t.id, t.team_code, t.team_name, t.batch,
+                      t.leader_student_id, t.assigned_faculty_id,
+                      l.name, f.name, t.created_at
+             ORDER BY t.created_at DESC`
         );
+
+        const membersByTeam = {};
+        if (teams.length > 0) {
+            const teamIds = teams.map((team) => Number(team.id));
+            const placeholders = teamIds.map(() => "?").join(",");
+            const [memberRows] = await db.execute(
+                `SELECT tm.team_id AS teamId, u.id AS studentId, u.name, u.email,
+                        u.college_id AS collegeId, sp.batch
+                 FROM team_members tm
+                 JOIN users u ON u.id = tm.student_id
+                 LEFT JOIN student_profiles sp ON sp.user_id = u.id
+                 WHERE tm.team_id IN (${placeholders})
+                 ORDER BY u.name ASC`,
+                teamIds
+            );
+            for (const member of memberRows) {
+                if (!membersByTeam[member.teamId]) {
+                    membersByTeam[member.teamId] = [];
+                }
+                membersByTeam[member.teamId].push({
+                    studentId: member.studentId,
+                    name: member.name,
+                    email: member.email,
+                    collegeId: member.collegeId,
+                    batch: member.batch
+                });
+            }
+        }
+
+        const enrichedTeams = teams.map((team) => ({
+            ...team,
+            members: (membersByTeam[team.id] || []).sort((a, b) =>
+                a.studentId === team.leaderStudentId ? -1 : b.studentId === team.leaderStudentId ? 1 : 0
+            )
+        }));
 
         res.json({
             success: true,
-            teams
+            teams: enrichedTeams
         });
 
     } catch (error) {
+        console.error("List teams error:", error.message);
         res.status(500).json({
             success: false,
             message: "Unable to load teams."

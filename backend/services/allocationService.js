@@ -679,7 +679,7 @@ export const decidePendingAllocation = async ({ allocationId, decision, actorUse
             throw new AppError("You can only review allocations assigned to you.", 403);
         }
         if (allocation.status !== "PENDING_APPROVAL") {
-            throw new AppError("Only allocations in PENDING_APPROVAL status can be reviewed.", 400);
+            throw new AppError("Only allocations pending approval can be reviewed.", 400);
         }
 
         const studentRecipients = [];
@@ -963,9 +963,8 @@ export const getAllocationById = async (allocationId, actorUser) => {
 
     const allocation = rows[0];
 
-    let members = [];
-    if (allocation.targetType === "TEAM" && allocation.teamId) {
-        const [memberRows] = await db.execute(
+    const membersPromise = allocation.targetType === "TEAM" && allocation.teamId
+        ? db.execute(
             `SELECT u.id, u.name, u.email, u.college_id AS collegeId,
                     (t.leader_student_id = u.id) AS isLeader
              FROM team_members tm
@@ -974,15 +973,39 @@ export const getAllocationById = async (allocationId, actorUser) => {
              WHERE tm.team_id = ?
              ORDER BY isLeader DESC, u.name ASC`,
             [allocation.teamId]
-        );
-        members = memberRows.map((m) => ({ ...m, isLeader: Boolean(m.isLeader) }));
-    } else if (allocation.studentId) {
-        const [studentRows] = await db.execute(
-            `SELECT id, name, email, college_id AS collegeId FROM users WHERE id = ? LIMIT 1`,
-            [allocation.studentId]
-        );
-        members = studentRows.map((s) => ({ ...s, isLeader: false }));
-    }
+        )
+        : allocation.studentId
+            ? db.execute(
+                `SELECT id, name, email, college_id AS collegeId FROM users WHERE id = ? LIMIT 1`,
+                [allocation.studentId]
+            )
+            : Promise.resolve([[]]);
+
+    const [[rawMembers], [milestones], [techRows]] = await Promise.all([
+        membersPromise,
+        db.execute(
+            `SELECT
+                id,
+                stage_order AS stageOrder,
+                title,
+                DATE_FORMAT(due_date, '%Y-%m-%d') AS dueDate,
+                DATE_FORMAT(completed_at, '%Y-%m-%d') AS completedAt,
+                status
+             FROM allocation_milestones
+             WHERE allocation_id = ?
+             ORDER BY stage_order ASC`,
+            [allocationId]
+        ),
+        db.execute(
+            `SELECT tech_name AS techName FROM project_tech_tags WHERE project_id = ?`,
+            [allocation.projectId]
+        )
+    ]);
+
+    const members = rawMembers.map((m) => ({
+        ...m,
+        isLeader: allocation.targetType === "TEAM" && allocation.teamId ? Boolean(m.isLeader) : false
+    }));
 
     if (actorUser.role === "STUDENT") {
         const isMember = members.some((m) => Number(m.id) === Number(actorUser.id));
@@ -990,25 +1013,6 @@ export const getAllocationById = async (allocationId, actorUser) => {
             throw new AppError("Access denied to this allocation record.", 403);
         }
     }
-
-    const [milestones] = await db.execute(
-        `SELECT
-            id,
-            stage_order AS stageOrder,
-            title,
-            DATE_FORMAT(due_date, '%Y-%m-%d') AS dueDate,
-            DATE_FORMAT(completed_at, '%Y-%m-%d') AS completedAt,
-            status
-         FROM allocation_milestones
-         WHERE allocation_id = ?
-         ORDER BY stage_order ASC`,
-        [allocationId]
-    );
-
-    const [techRows] = await db.execute(
-        `SELECT tech_name AS techName FROM project_tech_tags WHERE project_id = ?`,
-        [allocation.projectId]
-    );
 
     return {
         ...allocation,
