@@ -10,6 +10,12 @@ const SYSTEM_DBS = new Set([
 ]);
 
 const bootstrap = async () => {
+    const useSsl =
+        process.env.DB_SSL === "true" ||
+        (process.env.DB_HOST &&
+            process.env.DB_HOST !== "localhost" &&
+            process.env.DB_HOST !== "127.0.0.1");
+
     let connection;
     try {
         connection = await mysql.createConnection({
@@ -17,10 +23,10 @@ const bootstrap = async () => {
             user: process.env.DB_USER,
             password: process.env.DB_PASSWORD,
             port: Number(process.env.DB_PORT) || 3306,
-            ssl: { rejectUnauthorized: true }
+            ssl: useSsl ? { minVersion: "TLSv1.2", rejectUnauthorized: true } : undefined
         });
 
-        console.log("Connected to TiDB Cloud successfully!");
+        console.log("Connected to MySQL/TiDB successfully!");
 
         const [databases] = await connection.execute("SHOW DATABASES");
         const dbNames = databases.map((d) => d.Database);

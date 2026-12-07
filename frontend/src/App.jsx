@@ -13,6 +13,8 @@ import { AuthProvider } from "./context/AuthContext";
 import ForgotPassword from "./pages/ForgotPassword";
 import DirectoryManagement from "./pages/directory/DirectoryManagement";
 import StudentProfile from "./pages/directory/StudentProfile";
+import ReportsAnalytics from "./pages/admin/ReportsAnalytics";
+import SystemSettings from "./pages/admin/SystemSettings";
 
 import "./App.css";
 
@@ -40,6 +42,10 @@ function App() {
                             />
                             <Route path="/admin/students" element={<DirectoryManagement role="STUDENT" />} />
                             <Route path="/admin/faculty" element={<DirectoryManagement role="FACULTY" />} />
+
+                            {/* Person 7 - Administration, Analytics & Notifications */}
+                            <Route path="/admin/reports" element={<ReportsAnalytics />} />
+                            <Route path="/admin/settings" element={<SystemSettings />} />
                         </Route>
                     </Route>
 
@@ -57,6 +63,12 @@ function App() {
                             <Route
                                 path="/faculty/history"
                                 element={<AllocationLedger />}
+                            />
+
+                            {/* Person 7 - Faculty Reports */}
+                            <Route
+                                path="/faculty/reports"
+                                element={<ReportsAnalytics />}
                             />
                         </Route>
                     </Route>
