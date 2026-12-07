@@ -12,6 +12,7 @@ import {
   Mail,
   Search,
   LogOut,
+  Settings,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -31,6 +32,7 @@ const navigation = {
     },
     { name: "Email Invitations", path: "/admin/invitations", icon: Mail },
     { name: "Reports", path: "/admin/reports", icon: ChartNoAxesColumn },
+    { name: "System Settings", path: "/admin/settings", icon: Settings },
   ],
 
   FACULTY: [
