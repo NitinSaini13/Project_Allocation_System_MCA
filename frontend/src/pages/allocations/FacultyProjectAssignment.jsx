@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
     Check,
     CheckCircle2,
@@ -21,6 +21,10 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 
 function FacultyProjectAssignment() {
     const { user } = useAuth();
+    const [searchParams] = useSearchParams();
+    const isAdmin = user?.role === "ADMIN";
+    const historyPath = isAdmin ? "/admin/allocations" : "/faculty/history";
+    const initialProjectParam = searchParams.get("projectId") || "";
 
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -30,8 +34,11 @@ function FacultyProjectAssignment() {
     const [projects, setProjects] = useState([]);
     const [teams, setTeams] = useState([]);
     const [students, setStudents] = useState([]);
+    const [facultyList, setFacultyList] = useState([]);
+    const [dbBatches, setDbBatches] = useState([]);
 
     const [selectedProjectId, setSelectedProjectId] = useState("");
+    const [selectedFacultyId, setSelectedFacultyId] = useState("");
     const [selectedTargets, setSelectedTargets] = useState([]); // [{ targetType, targetId }]
     const [batch, setBatch] = useState("2025-27");
     const [assignedDate, setAssignedDate] = useState(todayIso());
@@ -48,6 +55,8 @@ function FacultyProjectAssignment() {
         setProjects(data.projects || []);
         setTeams(data.teams || []);
         setStudents(data.students || []);
+        setFacultyList(data.faculty || []);
+        setDbBatches(data.batches || []);
     };
 
     useEffect(() => {
@@ -55,9 +64,32 @@ function FacultyProjectAssignment() {
         getAssignmentOptions()
             .then((data) => {
                 if (!isMounted) return;
-                setProjects(data.projects || []);
+                const loadedProjects = data.projects || [];
+                const loadedBatches = data.batches || [];
+                setProjects(loadedProjects);
                 setTeams(data.teams || []);
                 setStudents(data.students || []);
+                setFacultyList(data.faculty || []);
+                setDbBatches(loadedBatches);
+                if (loadedBatches.length > 0) {
+                    setBatch(loadedBatches[0]);
+                }
+
+                if (initialProjectParam) {
+                    const matched = loadedProjects.find(
+                        (p) => String(p.id) === String(initialProjectParam)
+                    );
+                    if (matched) {
+                        setSelectedProjectId(String(matched.id));
+                        if (isAdmin) {
+                            setSelectedFacultyId(
+                                matched.contributorFacultyId
+                                    ? String(matched.contributorFacultyId)
+                                    : ""
+                            );
+                        }
+                    }
+                }
             })
             .catch((err) => {
                 if (!isMounted) return;
@@ -69,12 +101,25 @@ function FacultyProjectAssignment() {
         return () => {
             isMounted = false;
         };
-    }, []);
+    }, [initialProjectParam, isAdmin]);
 
     const selectedProject = useMemo(
         () => projects.find((p) => String(p.id) === String(selectedProjectId)) || null,
         [projects, selectedProjectId]
     );
+
+    const selectedFaculty = useMemo(
+        () => facultyList.find((f) => String(f.id) === String(selectedFacultyId)) || null,
+        [facultyList, selectedFacultyId]
+    );
+
+    const availableBatches = useMemo(() => {
+        const set = new Set(dbBatches);
+        teams.forEach((t) => t.batch && set.add(t.batch));
+        students.forEach((s) => s.batch && set.add(s.batch));
+        if (batch) set.add(batch);
+        return Array.from(set).sort().reverse();
+    }, [dbBatches, teams, students, batch]);
 
     const isTargetSelected = (targetType, targetId) =>
         selectedTargets.some(
@@ -83,6 +128,16 @@ function FacultyProjectAssignment() {
 
     const toggleTarget = (targetType, targetId) => {
         setError("");
+        const addingNew = !isTargetSelected(targetType, targetId);
+        if (addingNew && selectedTargets.length === 0) {
+            const matched =
+                targetType === "TEAM"
+                    ? teams.find((t) => Number(t.id) === Number(targetId))
+                    : students.find((s) => Number(s.id) === Number(targetId));
+            if (matched?.batch) {
+                setBatch(matched.batch);
+            }
+        }
         setSelectedTargets((prev) => {
             const exists = prev.some(
                 (t) => t.targetType === targetType && Number(t.targetId) === Number(targetId)
@@ -148,6 +203,11 @@ function FacultyProjectAssignment() {
         setSuccessResult(null);
         setError("");
         const proj = projects.find((p) => String(p.id) === String(newProjectId));
+        if (isAdmin) {
+            setSelectedFacultyId(
+                proj?.contributorFacultyId ? String(proj.contributorFacultyId) : ""
+            );
+        }
         if (proj && !proj.allowMultipleTeams && selectedTargets.length > 1) {
             setSelectedTargets(selectedTargets.slice(0, 1));
         }
@@ -178,6 +238,7 @@ function FacultyProjectAssignment() {
             const res = await facultyAssignProject({
                 projectId: selectedProject.id,
                 targets: selectedTargets,
+                facultyId: isAdmin ? (selectedFacultyId ? Number(selectedFacultyId) : null) : user?.id,
                 batch,
                 assignedDate,
                 deadlineDate: deadlineDate || null,
@@ -217,10 +278,10 @@ function FacultyProjectAssignment() {
                 </div>
 
                 <Link
-                    to="/faculty/history"
+                    to={historyPath}
                     className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
-                    View Allocation History
+                    {isAdmin ? "View Project Allocations" : "View Allocation History"}
                 </Link>
             </div>
 
@@ -237,10 +298,10 @@ function FacultyProjectAssignment() {
                         </div>
                     </div>
                     <Link
-                        to="/faculty/history"
+                        to={historyPath}
                         className="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800"
                     >
-                        Inspect in History
+                        {isAdmin ? "Inspect in Ledger" : "Inspect in History"}
                     </Link>
                 </div>
             )}
@@ -438,20 +499,53 @@ function FacultyProjectAssignment() {
                             )}
                         </div>
 
+                        {/* Optional Admin Faculty Mentor Selector */}
+                        {isAdmin && (
+                            <div className="mt-5">
+                                <label
+                                    htmlFor="facultyMentorSelect"
+                                    className="mb-1.5 block text-xs font-semibold text-slate-600"
+                                >
+                                    Assign Faculty Mentor (Optional)
+                                </label>
+                                <select
+                                    id="facultyMentorSelect"
+                                    value={selectedFacultyId}
+                                    onChange={(e) => setSelectedFacultyId(e.target.value)}
+                                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0A4FD8]"
+                                >
+                                    <option value="">-- No faculty assigned yet --</option>
+                                    {facultyList.map((f) => (
+                                        <option key={f.id} value={f.id}>
+                                            {f.name} ({f.designation || "Faculty"} · {f.activeSupervisions}/{f.maxSupervisionLimit} active)
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
                         {/* Batch, Dates, Remarks */}
                         <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
                             <div>
-                                <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                                <label
+                                    htmlFor="academicBatchSelect"
+                                    className="mb-1.5 block text-xs font-semibold text-slate-600"
+                                >
                                     Academic Batch
                                 </label>
-                                <input
-                                    type="text"
+                                <select
+                                    id="academicBatchSelect"
                                     value={batch}
                                     onChange={(e) => setBatch(e.target.value)}
-                                    placeholder="e.g. 2025-27"
                                     required
-                                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0A4FD8]"
-                                />
+                                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0A4FD8]"
+                                >
+                                    {availableBatches.map((b) => (
+                                        <option key={b} value={b}>
+                                            {b}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
                             <div>
                                 <label className="mb-1.5 block text-xs font-semibold text-slate-600">
@@ -513,9 +607,13 @@ function FacultyProjectAssignment() {
                             </dd>
                         </div>
                         <div className="flex items-center justify-between gap-3">
-                            <dt className="text-slate-500">Supervisor</dt>
-                            <dd className="font-semibold text-slate-900">
-                                {user?.name || "Faculty"}
+                            <dt className="text-slate-500">Faculty Mentor</dt>
+                            <dd className="text-right font-semibold text-slate-900">
+                                {isAdmin
+                                    ? selectedFaculty
+                                        ? selectedFaculty.name
+                                        : "No faculty assigned"
+                                    : user?.name || "Faculty"}
                             </dd>
                         </div>
                         <div className="flex items-center justify-between gap-3">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, XCircle, Loader2, Users, CalendarDays } from "lucide-react";
+import { ArrowLeft, CheckCircle2, XCircle, Loader2, Users, CalendarDays, ClipboardList } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -8,6 +8,8 @@ import {
     updateProjectStatus,
     selectProjectForStudent,
 } from "../../services/projectService";
+import { getMyProject } from "../../services/allocationService";
+import { getMyProfile } from "../../services/directoryService";
 import {
     ApprovalBadge,
     AvailabilityPill,
@@ -49,6 +51,7 @@ function ProjectDetails() {
     const [actionLoading, setActionLoading] = useState(false);
     const [toast, setToast] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
+    const [studentBlockReason, setStudentBlockReason] = useState("");
 
     const showToast = (message, type = "success") => setToast({ message, type });
 
@@ -71,10 +74,29 @@ function ProjectDetails() {
         };
 
         load();
+        if (role === "STUDENT") {
+            Promise.all([
+                getMyProject().catch(() => ({ allocation: null })),
+                getMyProfile().catch(() => ({ profile: null })),
+            ]).then(([allocRes, profRes]) => {
+                if (cancelled) return;
+                const alloc = allocRes?.allocation;
+                const prof = profRes?.profile;
+                if (alloc && alloc.status !== "CHANGED") {
+                    setStudentBlockReason(
+                        `Already allocated (${alloc.projectCode || alloc.allocationCode})`
+                    );
+                } else if (prof?.teamId && !prof?.isTeamLeader) {
+                    setStudentBlockReason("Only your team leader can select a project");
+                } else {
+                    setStudentBlockReason("");
+                }
+            });
+        }
         return () => {
             cancelled = true;
         };
-    }, [id, reloadKey]);
+    }, [id, reloadKey, role]);
 
     const handleStatusConfirm = async () => {
         if (!statusAction || !project) return;
@@ -99,13 +121,19 @@ function ProjectDetails() {
     const handleSelectConfirm = async () => {
         if (!project) return;
 
+        const isMulti = Boolean(
+            project.allow_multiple_teams ?? project.multi_team_eligible
+        );
         try {
             setActionLoading(true);
             const response = await selectProjectForStudent(project.id);
             showToast(response.message || "Project selection request submitted.");
             setProject((prev) =>
-                prev ? { ...prev, availability_status: "SELECTED" } : prev
+                prev
+                    ? { ...prev, availability_status: isMulti ? "AVAILABLE" : "SELECTED" }
+                    : prev
             );
+            setStudentBlockReason("Project selected");
             setSelectOpen(false);
         } catch (err) {
             showToast(err.response?.data?.message || err.message || "Unable to select project.", "error");
@@ -198,16 +226,43 @@ function ProjectDetails() {
                             </button>
                         </>
                     )}
-                    {role === "STUDENT" &&
+                    {canModerate &&
                         project.approval_status === "APPROVED" &&
-                        project.availability_status === "AVAILABLE" && (
+                        (project.availability_status === "AVAILABLE" ||
+                            Boolean(
+                                project.allow_multiple_teams ?? project.multi_team_eligible
+                            )) && (
                             <button
                                 type="button"
-                                onClick={() => setSelectOpen(true)}
+                                onClick={() =>
+                                    navigate(`/${role.toLowerCase()}/assignments?projectId=${project.id}`)
+                                }
                                 className="flex items-center gap-1.5 rounded-lg bg-[#23418F] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-[#1b3577]"
                             >
+                                <ClipboardList size={15} />
+                                Assign Project
+                            </button>
+                        )}
+                    {role === "STUDENT" &&
+                        project.approval_status === "APPROVED" &&
+                        (project.availability_status === "AVAILABLE" ||
+                            (Boolean(
+                                project.allow_multiple_teams ?? project.multi_team_eligible
+                            ) &&
+                                project.availability_status === "SELECTED")) && (
+                            <button
+                                type="button"
+                                disabled={Boolean(studentBlockReason)}
+                                title={studentBlockReason || ""}
+                                onClick={() => setSelectOpen(true)}
+                                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold transition ${
+                                    studentBlockReason
+                                        ? "cursor-not-allowed bg-slate-100 text-slate-400"
+                                        : "bg-[#23418F] text-white hover:bg-[#1b3577]"
+                                }`}
+                            >
                                 <CheckCircle2 size={15} />
-                                Select Project
+                                {studentBlockReason || "Select Project"}
                             </button>
                         )}
                 </div>

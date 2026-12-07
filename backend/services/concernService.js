@@ -140,16 +140,34 @@ export const submitConcern = async ({
 
         const concernId = result.insertId;
 
-        // Notify the faculty supervisor
-        await connection.execute(
-            `INSERT INTO notifications (recipient_user_id, title, message)
-             VALUES (?, ?, ?)`,
-            [
-                allocation.faculty_id,
-                "New Student Concern Raised",
-                `A concern has been raised for allocation ${allocation.allocation_code || allocationId} (${allocation.project_title}).`,
-            ]
-        );
+        // Notify the faculty supervisor (or active admins if no faculty is assigned yet)
+        if (allocation.faculty_id) {
+            await connection.execute(
+                `INSERT INTO notifications (recipient_user_id, title, message)
+                 VALUES (?, ?, ?)`,
+                [
+                    allocation.faculty_id,
+                    "New Student Concern Raised",
+                    `A concern has been raised for allocation ${allocation.allocation_code || allocationId} (${allocation.project_title}).`,
+                ]
+            );
+        } else {
+            const [adminUsers] = await connection.execute(
+                `SELECT id FROM users WHERE role = 'ADMIN' AND account_status = 'ACTIVE'`
+            );
+            if (adminUsers.length > 0) {
+                const placeholders = adminUsers.map(() => "(?, ?, ?)").join(", ");
+                const params = adminUsers.flatMap((u) => [
+                    u.id,
+                    "New Student Concern Raised",
+                    `A concern was raised for unmentored allocation ${allocation.allocation_code || allocationId} (${allocation.project_title}).`,
+                ]);
+                await connection.execute(
+                    `INSERT INTO notifications (recipient_user_id, title, message) VALUES ${placeholders}`,
+                    params
+                );
+            }
+        }
 
         await connection.commit();
 
@@ -252,7 +270,7 @@ export const listConcerns = async (filters, actorUser) => {
              INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
              INNER JOIN project_ideas pi ON pi.id = pa.project_id
              INNER JOIN users stu ON stu.id = sc.student_id
-             INNER JOIN users fac ON fac.id = sc.faculty_id
+             LEFT JOIN users fac ON fac.id = sc.faculty_id
              ${whereSql}
              ORDER BY sc.submitted_at DESC, sc.id DESC
              LIMIT ${safeLimit} OFFSET ${safeOffset}`,
@@ -302,7 +320,7 @@ export const getConcernById = async (concernId, actorUser) => {
          INNER JOIN project_allocations pa ON pa.id = sc.allocation_id
          INNER JOIN project_ideas pi ON pi.id = pa.project_id
          INNER JOIN users stu ON stu.id = sc.student_id
-         INNER JOIN users fac ON fac.id = sc.faculty_id
+         LEFT JOIN users fac ON fac.id = sc.faculty_id
          WHERE sc.id = ?
          LIMIT 1`,
         [concernId]
@@ -497,11 +515,8 @@ export const reassignProject = async ({
             throw new AppError("The new project is not available for assignment.", 409);
         }
 
-        // Determine the new faculty (default to project's faculty if not specified)
-        const resolvedFacultyId = newFacultyId || newProject.faculty_id;
-        if (!resolvedFacultyId) {
-            throw new AppError("No faculty supervisor available for the new project.", 400);
-        }
+        // Determine the new faculty (allow null if neither explicit nor project faculty exists)
+        const resolvedFacultyId = newFacultyId ?? newProject.faculty_id ?? null;
 
         // Determine target type and ID from the original allocation
         const targetType = concern.target_type;
@@ -637,7 +652,7 @@ export const reassignProject = async ({
             studentIds.push(targetId);
         }
 
-        if (studentIds.length > 0) {
+        if (studentIds.length > 0 && resolvedFacultyId) {
             const placeholders = studentIds.map(() => "?").join(", ");
             await connection.execute(
                 `UPDATE student_profiles SET assigned_faculty_id = ? WHERE user_id IN (${placeholders})`,

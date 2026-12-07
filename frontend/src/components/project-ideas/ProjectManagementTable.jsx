@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Eye, CheckCircle2, XCircle, Pencil, Users } from "lucide-react";
+import { Eye, CheckCircle2, XCircle, Pencil, Users, ClipboardList } from "lucide-react";
 
 import {
     ApprovalBadge,
@@ -151,6 +151,26 @@ function ProjectManagementTable({
                                             Edit
                                         </button>
                                     )}
+                                    {(role === "ADMIN" || role === "FACULTY") &&
+                                        project.approval_status === "APPROVED" &&
+                                        (project.availability_status === "AVAILABLE" ||
+                                            Boolean(
+                                                project.allow_multiple_teams ??
+                                                    project.multi_team_eligible
+                                            )) && (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    navigate(
+                                                        `/${role.toLowerCase()}/assignments?projectId=${project.id}`
+                                                    )
+                                                }
+                                                className="flex items-center gap-1 rounded-lg bg-[#EDF3FF] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#23418F] transition hover:bg-blue-100"
+                                            >
+                                                <ClipboardList size={13} />
+                                                Assign
+                                            </button>
+                                        )}
                                     {project.approval_status === "PENDING_REVIEW" && (
                                         <>
                                             <button

@@ -13,6 +13,7 @@ import {
   Search,
   LogOut,
   Settings,
+  UserCheck,
   ChevronLeft,
   ChevronRight,
   X,
@@ -30,6 +31,11 @@ const navigation = {
     { name: "Team Management", path: "/admin/teams", icon: UsersRound },
     { name: "Alumni Management", path: "/admin/alumni", icon: UserRound },
     { name: "Project Ideas", path: "/admin/projects", icon: FolderOpen },
+    {
+      name: "Assign Project",
+      path: "/admin/assignments",
+      icon: UserCheck,
+    },
     {
       name: "Project Allocations",
       path: "/admin/allocations",

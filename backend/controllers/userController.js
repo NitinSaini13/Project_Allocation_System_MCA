@@ -496,10 +496,21 @@ export const listDirectoryUsers = async (req, res) => {
         );
 
         const total = Number(countRows[0]?.total || 0);
+        let batches = [];
+        if (role === "STUDENT") {
+            const [batchRows] = await db.execute(
+                `SELECT DISTINCT batch
+                 FROM student_profiles
+                 WHERE batch IS NOT NULL AND TRIM(batch) <> ''
+                 ORDER BY batch DESC`
+            );
+            batches = batchRows.map((b) => b.batch).filter(Boolean);
+        }
 
         return res.json({
             success: true,
             users: rows,
+            batches,
             summary: {
                 total: Number(countRows[0]?.total || 0),
                 active: Number(countRows[0]?.active || 0),
@@ -1122,6 +1133,108 @@ export const removeTeamMember = async (req, res) => {
             success: false,
             message: "Unable to remove team member."
         });
+    }
+};
+
+
+export const updateTeamFaculty = async (req, res) => {
+    const teamId = Number(req.params.id);
+    const rawFacultyId = req.body?.assignedFacultyId;
+    const assignedFacultyId =
+        rawFacultyId === "" || rawFacultyId === null || rawFacultyId === undefined
+            ? null
+            : Number(rawFacultyId);
+
+    if (!Number.isSafeInteger(teamId) || teamId <= 0) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid team."
+        });
+    }
+
+    if (
+        assignedFacultyId !== null &&
+        (!Number.isSafeInteger(assignedFacultyId) || assignedFacultyId <= 0)
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid faculty mentor selection."
+        });
+    }
+
+    let connection;
+    try {
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+
+        const [teams] = await connection.execute(
+            "SELECT id FROM teams WHERE id = ? FOR UPDATE",
+            [teamId]
+        );
+        if (!teams.length) {
+            await connection.rollback();
+            return res.status(404).json({
+                success: false,
+                message: "Team not found."
+            });
+        }
+
+        if (assignedFacultyId !== null) {
+            const [facultyRows] = await connection.execute(
+                "SELECT id FROM users WHERE id = ? AND role = 'FACULTY' AND account_status = 'ACTIVE'",
+                [assignedFacultyId]
+            );
+            if (!facultyRows.length) {
+                await connection.rollback();
+                return res.status(400).json({
+                    success: false,
+                    message: "Assigned mentor must be an active faculty account."
+                });
+            }
+        }
+
+        await connection.execute(
+            "UPDATE teams SET assigned_faculty_id = ? WHERE id = ?",
+            [assignedFacultyId, teamId]
+        );
+
+        const [members] = await connection.execute(
+            "SELECT student_id FROM team_members WHERE team_id = ?",
+            [teamId]
+        );
+        if (members.length > 0) {
+            const studentIds = members.map((m) => m.student_id);
+            const placeholders = studentIds.map(() => "?").join(",");
+            await connection.execute(
+                `UPDATE student_profiles SET assigned_faculty_id = ? WHERE user_id IN (${placeholders})`,
+                [assignedFacultyId, ...studentIds]
+            );
+        }
+
+        await connection.execute(
+            `UPDATE project_allocations
+             SET faculty_id = ?
+             WHERE target_type = 'TEAM'
+               AND team_id = ?
+               AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')`,
+            [assignedFacultyId, teamId]
+        );
+
+        await connection.commit();
+        return res.json({
+            success: true,
+            message: assignedFacultyId
+                ? "Team faculty mentor updated."
+                : "Team faculty mentor unassigned."
+        });
+    } catch (error) {
+        if (connection) await connection.rollback();
+        return res.status(500).json({
+            success: false,
+            message: "Unable to update team faculty mentor."
+        });
+    } finally {
+        connection?.release();
     }
 };
 

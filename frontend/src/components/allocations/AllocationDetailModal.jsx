@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
     X,
     CheckCircle2,
@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import AllocationStatusBadge from "./AllocationStatusBadge";
 import {
+    assignAllocationFaculty,
     decidePendingAllocation,
+    getAssignmentOptions,
     updateMilestoneStage
 } from "../../services/allocationService";
 
@@ -23,6 +25,32 @@ function AllocationDetailModal({
 }) {
     const [savingKey, setSavingKey] = useState(null);
     const [error, setError] = useState("");
+    const [facultyOptions, setFacultyOptions] = useState([]);
+    const [mentorOverride, setMentorOverride] = useState(null);
+
+    const isAdmin = currentUser?.role === "ADMIN";
+    const allocationId = allocation?.id;
+    const allocationFacultyId = allocation?.facultyId;
+    const selectedMentorId =
+        mentorOverride && mentorOverride.allocationId === allocationId
+            ? mentorOverride.value
+            : allocationFacultyId
+              ? String(allocationFacultyId)
+              : "";
+
+    useEffect(() => {
+        if (!isAdmin || !allocationId) return;
+        let active = true;
+        getAssignmentOptions()
+            .then((data) => {
+                if (!active) return;
+                setFacultyOptions(data.faculty || []);
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [isAdmin, allocationId]);
 
     if (!allocation) return null;
 
@@ -60,6 +88,23 @@ function AllocationDetailModal({
             onUpdated?.(res.allocation);
         } catch (err) {
             setError(err.response?.data?.message || "Failed to process decision.");
+        } finally {
+            setSavingKey(null);
+        }
+    };
+
+    const handleSaveMentor = async () => {
+        try {
+            setError("");
+            setSavingKey("faculty");
+            const res = await assignAllocationFaculty(
+                allocation.id,
+                selectedMentorId ? Number(selectedMentorId) : null
+            );
+            setMentorOverride(null);
+            onUpdated?.(res.allocation);
+        } catch (err) {
+            setError(err.response?.data?.message || "Failed to assign faculty mentor.");
         } finally {
             setSavingKey(null);
         }
@@ -183,15 +228,57 @@ function AllocationDetailModal({
                                 <span>Faculty Supervisor & Timeline</span>
                             </div>
                             <p className="mt-1.5 text-sm font-bold text-slate-900">
-                                {allocation.facultyName}
+                                {allocation.facultyName || "No faculty assigned"}
                             </p>
                             <p className="text-xs text-slate-500">
-                                {allocation.facultyDesignation || "Faculty Mentor"}
-                                {allocation.facultyRoomNo ? ` · ${allocation.facultyRoomNo}` : ""}
-                                {allocation.facultyExtensionNo
-                                    ? ` · Ext. ${allocation.facultyExtensionNo}`
-                                    : ""}
+                                {allocation.facultyName ? (
+                                    <>
+                                        {allocation.facultyDesignation || "Faculty Mentor"}
+                                        {allocation.facultyRoomNo ? ` · ${allocation.facultyRoomNo}` : ""}
+                                        {allocation.facultyExtensionNo
+                                            ? ` · Ext. ${allocation.facultyExtensionNo}`
+                                            : ""}
+                                    </>
+                                ) : (
+                                    "No faculty mentor assigned to this allocation yet."
+                                )}
                             </p>
+
+                            {isAdmin && allocation.status !== "CHANGED" && (
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                    <select
+                                        value={selectedMentorId}
+                                        disabled={savingKey !== null}
+                                        onChange={(e) =>
+                                            setMentorOverride({
+                                                allocationId,
+                                                value: e.target.value
+                                            })
+                                        }
+                                        aria-label="Assign faculty mentor"
+                                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-[#0A4FD8]"
+                                    >
+                                        <option value="">No faculty assigned</option>
+                                        {facultyOptions.map((f) => (
+                                            <option key={f.id} value={f.id}>
+                                                {f.name} ({f.activeSupervisions}/{f.maxSupervisionLimit})
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        disabled={
+                                            savingKey !== null ||
+                                            String(selectedMentorId || "") ===
+                                                String(allocation.facultyId || "")
+                                        }
+                                        onClick={handleSaveMentor}
+                                        className="rounded-lg bg-[#23418F] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1b3473] disabled:opacity-45"
+                                    >
+                                        {savingKey === "faculty" ? "Saving..." : "Assign Mentor"}
+                                    </button>
+                                </div>
+                            )}
 
                             <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-600">
                                 <span className="inline-flex items-center gap-1">

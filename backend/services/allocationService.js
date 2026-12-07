@@ -248,20 +248,22 @@ export const createAllocationWithMilestones = async (
         [nextAvailabilityStatus, projectId]
     );
 
-    if (targetType === "TEAM") {
-        await connection.execute(
-            `UPDATE teams SET assigned_faculty_id = ? WHERE id = ?`,
-            [facultyId, targetId]
-        );
-    }
-    if (targetMeta.studentIds.length > 0) {
-        const studentPlaceholders = targetMeta.studentIds.map(() => "?").join(", ");
-        await connection.execute(
-            `UPDATE student_profiles
-             SET assigned_faculty_id = ?
-             WHERE user_id IN (${studentPlaceholders})`,
-            [facultyId, ...targetMeta.studentIds]
-        );
+    if (facultyId) {
+        if (targetType === "TEAM") {
+            await connection.execute(
+                `UPDATE teams SET assigned_faculty_id = ? WHERE id = ?`,
+                [facultyId, targetId]
+            );
+        }
+        if (targetMeta.studentIds.length > 0) {
+            const studentPlaceholders = targetMeta.studentIds.map(() => "?").join(", ");
+            await connection.execute(
+                `UPDATE student_profiles
+                 SET assigned_faculty_id = ?
+                 WHERE user_id IN (${studentPlaceholders})`,
+                [facultyId, ...targetMeta.studentIds]
+            );
+        }
     }
 
     return {
@@ -372,6 +374,38 @@ export const getAssignmentOptions = async () => {
          ORDER BY u.name ASC`
     );
 
+    const [facultyRows] = await db.execute(
+        `SELECT
+            u.id,
+            u.name,
+            u.email,
+            u.college_id AS collegeId,
+            MAX(fp.department) AS department,
+            COALESCE(MAX(fp.designation), 'Faculty') AS designation,
+            COALESCE(MAX(fp.max_supervision_limit), 10) AS maxSupervisionLimit,
+            COUNT(DISTINCT CASE WHEN pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS') THEN pa.id END) AS activeSupervisions
+         FROM users u
+         LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+         LEFT JOIN project_allocations pa ON pa.faculty_id = u.id
+         WHERE u.role = 'FACULTY' AND u.account_status = 'ACTIVE'
+         GROUP BY u.id, u.name, u.email, u.college_id
+         ORDER BY u.name ASC`
+    );
+
+    const [batchRows] = await db.execute(
+        `SELECT DISTINCT batch
+         FROM (
+             SELECT batch FROM student_profiles WHERE batch IS NOT NULL AND TRIM(batch) <> ''
+             UNION
+             SELECT batch FROM teams WHERE batch IS NOT NULL AND TRIM(batch) <> ''
+             UNION
+             SELECT batch FROM project_allocations WHERE batch IS NOT NULL AND TRIM(batch) <> ''
+         ) AS all_batches
+         ORDER BY batch DESC`
+    );
+
+    const batches = batchRows.map((row) => row.batch).filter(Boolean);
+
     return {
         projects: formattedProjects,
         teams: teams.map((t) => ({
@@ -382,7 +416,13 @@ export const getAssignmentOptions = async () => {
         students: students.map((s) => ({
             ...s,
             hasActiveAllocation: Boolean(s.activeAllocationCode)
-        }))
+        })),
+        faculty: facultyRows.map((f) => ({
+            ...f,
+            maxSupervisionLimit: Number(f.maxSupervisionLimit || 10),
+            activeSupervisions: Number(f.activeSupervisions || 0)
+        })),
+        batches: batches.length > 0 ? batches : ["2025-27"]
     };
 };
 
@@ -393,6 +433,7 @@ export const facultyAssignProject = async ({
     projectId,
     targets,
     facultyId,
+    actorUser,
     batch,
     assignedDate,
     deadlineDate,
@@ -421,6 +462,24 @@ export const facultyAssignProject = async ({
     const connection = await db.getConnection();
     try {
         await connection.beginTransaction();
+
+        let resolvedFacultyId = null;
+        if (actorUser?.role === "FACULTY") {
+            resolvedFacultyId = actorUser.id;
+        } else if (facultyId !== null && facultyId !== undefined && String(facultyId).trim() !== "") {
+            const candidateId = Number(facultyId);
+            if (!Number.isInteger(candidateId) || candidateId <= 0) {
+                throw new AppError("Invalid faculty mentor selection.", 400);
+            }
+            const [facultyRows] = await connection.execute(
+                `SELECT id FROM users WHERE id = ? AND role = 'FACULTY' AND account_status = 'ACTIVE' LIMIT 1`,
+                [candidateId]
+            );
+            if (facultyRows.length === 0) {
+                throw new AppError("Selected faculty mentor was not found or is inactive.", 400);
+            }
+            resolvedFacultyId = candidateId;
+        }
 
         const [projectRows] = await connection.execute(
             `SELECT id, project_code, title, approval_status, availability_status, allow_multiple_teams
@@ -469,14 +528,14 @@ export const facultyAssignProject = async ({
                 projectId: project.id,
                 targetType: target.targetType,
                 targetId: target.targetId,
-                facultyId,
+                facultyId: resolvedFacultyId,
                 allocationType: "FACULTY_ASSIGNED",
                 batch,
                 assignedDate,
                 deadlineDate,
                 remarks,
                 pendingApproval: false,
-                nextAvailabilityStatus: "FACULTY_ASSIGNED"
+                nextAvailabilityStatus: project.allow_multiple_teams ? "AVAILABLE" : "FACULTY_ASSIGNED"
             });
             createdAllocations.push(created);
             allNotifiedStudents.push(...created.studentIds);
@@ -488,6 +547,15 @@ export const facultyAssignProject = async ({
             "Project Assigned",
             `You have been assigned project "${project.title}" (${project.project_code}).`
         );
+
+        if (resolvedFacultyId && Number(resolvedFacultyId) !== Number(actorUser?.id)) {
+            await insertNotifications(
+                connection,
+                [resolvedFacultyId],
+                "Assigned as Faculty Mentor",
+                `You have been assigned to supervise "${project.title}" (${project.project_code}) for ${createdAllocations.length} target(s).`
+            );
+        }
 
         await connection.commit();
 
@@ -564,7 +632,11 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
             throw new AppError("This project idea has not been approved yet.", 400);
         }
 
-        if (project.availability_status !== "AVAILABLE") {
+        const isAvailableForSelection =
+            project.availability_status === "AVAILABLE" ||
+            (Boolean(project.allow_multiple_teams) && project.availability_status === "SELECTED");
+
+        if (!isAvailableForSelection) {
             throw new AppError(
                 `Project "${project.project_code}" is no longer available for selection.`,
                 409
@@ -584,7 +656,7 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
         let targetType = "STUDENT";
         let targetId = studentUserId;
         let resolvedBatch = null;
-        let supervisorId = project.faculty_id;
+        let supervisorId = project.faculty_id || null;
 
         if (teamMemberships.length > 0) {
             const team = teamMemberships[0];
@@ -597,25 +669,14 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
             targetType = "TEAM";
             targetId = team.team_id;
             resolvedBatch = team.batch;
-            supervisorId = supervisorId || team.assigned_faculty_id;
+            supervisorId = supervisorId || team.assigned_faculty_id || null;
         } else {
             const [profileRows] = await connection.execute(
                 `SELECT batch, assigned_faculty_id FROM student_profiles WHERE user_id = ? LIMIT 1`,
                 [studentUserId]
             );
             resolvedBatch = profileRows[0]?.batch || "2025-27";
-            supervisorId = supervisorId || profileRows[0]?.assigned_faculty_id;
-        }
-
-        // Fallback supervisor to an active faculty or coordinator if alumni-contributed idea had no faculty_id yet
-        if (!supervisorId) {
-            const [fallbackFaculty] = await connection.execute(
-                `SELECT id FROM users WHERE role IN ('FACULTY', 'ADMIN') AND account_status = 'ACTIVE' ORDER BY role = 'FACULTY' DESC, id ASC LIMIT 1`
-            );
-            if (fallbackFaculty.length === 0) {
-                throw new AppError("No active faculty mentor is configured to supervise this allocation.", 400);
-            }
-            supervisorId = fallbackFaculty[0].id;
+            supervisorId = supervisorId || profileRows[0]?.assigned_faculty_id || null;
         }
 
         const pendingApproval = Boolean(settings.require_faculty_approval);
@@ -630,15 +691,27 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
             deadlineDate: settings.selection_deadline ? toSqlDate(settings.selection_deadline) : null,
             remarks,
             pendingApproval,
-            nextAvailabilityStatus: "SELECTED"
+            nextAvailabilityStatus: project.allow_multiple_teams ? "AVAILABLE" : "SELECTED"
         });
 
-        await insertNotifications(
-            connection,
-            [supervisorId],
-            pendingApproval ? "Project Selection Pending Approval" : "New Student Project Selection",
-            `${created.targetName} selected "${project.title}" (${project.project_code}).`
-        );
+        if (supervisorId) {
+            await insertNotifications(
+                connection,
+                [supervisorId],
+                pendingApproval ? "Project Selection Pending Approval" : "New Student Project Selection",
+                `${created.targetName} selected "${project.title}" (${project.project_code}).`
+            );
+        } else {
+            const [adminUsers] = await connection.execute(
+                `SELECT id FROM users WHERE role = 'ADMIN' AND account_status = 'ACTIVE'`
+            );
+            await insertNotifications(
+                connection,
+                adminUsers.map((u) => u.id),
+                "Project Selected — Mentor Needed",
+                `${created.targetName} selected "${project.title}" (${project.project_code}). No faculty mentor is assigned yet.`
+            );
+        }
 
         await connection.commit();
         return created;
@@ -847,7 +920,7 @@ export const getAllocationLedger = async (filters, actorUser) => {
     const baseFrom = `
         FROM project_allocations pa
         INNER JOIN project_ideas pi ON pi.id = pa.project_id
-        INNER JOIN users fac ON fac.id = pa.faculty_id
+        LEFT JOIN users fac ON fac.id = pa.faculty_id
         LEFT JOIN teams t ON t.id = pa.team_id
         LEFT JOIN users stu ON stu.id = pa.student_id
     `;
@@ -945,7 +1018,7 @@ export const getAllocationById = async (allocationId, actorUser) => {
             pa.created_at AS createdAt
          FROM project_allocations pa
          INNER JOIN project_ideas pi ON pi.id = pa.project_id
-         INNER JOIN users fac ON fac.id = pa.faculty_id
+         LEFT JOIN users fac ON fac.id = pa.faculty_id
          LEFT JOIN faculty_profiles fp ON fp.user_id = fac.id
          LEFT JOIN lookup_tags dom ON dom.id = pi.domain_id
          LEFT JOIN lookup_tags sdg ON sdg.id = pi.sdg_id
@@ -1045,7 +1118,7 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
             pa.progress_percent AS progressPercent
          FROM project_allocations pa
          INNER JOIN project_ideas pi ON pi.id = pa.project_id
-         INNER JOIN users fac ON fac.id = pa.faculty_id
+         LEFT JOIN users fac ON fac.id = pa.faculty_id
          LEFT JOIN teams t ON t.id = pa.team_id
          LEFT JOIN users stu ON stu.id = pa.student_id
          ${whereSql}
@@ -1074,7 +1147,12 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
     ];
 
     sheet.getRow(1).font = { bold: true };
-    rows.forEach((row) => sheet.addRow(row));
+    rows.forEach((row) =>
+        sheet.addRow({
+            ...row,
+            facultyName: row.facultyName || "No faculty assigned"
+        })
+    );
 
     return workbook;
 };
@@ -1230,6 +1308,119 @@ export const updateMilestoneStage = async ({
             "Milestone Updated",
             `Stage ${stageNum} ("${targetMilestone.title}") for "${allocation.project_title}" is now ${nextStatus}.`
         );
+
+        await connection.commit();
+        return getAllocationById(allocationId, actorUser);
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+};
+
+/**
+ * Assigns or updates the faculty mentor for an existing allocation and syncs team/student profiles.
+ */
+export const updateAllocationFaculty = async ({ allocationId, facultyId, actorUser }) => {
+    if (actorUser?.role !== "ADMIN") {
+        throw new AppError("Only administrators can assign or change faculty mentors.", 403);
+    }
+
+    const normalizedFacultyId =
+        facultyId === null || facultyId === undefined || String(facultyId).trim() === ""
+            ? null
+            : Number(facultyId);
+
+    if (
+        normalizedFacultyId !== null &&
+        (!Number.isInteger(normalizedFacultyId) || normalizedFacultyId <= 0)
+    ) {
+        throw new AppError("Invalid faculty mentor selection.", 400);
+    }
+
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const [allocRows] = await connection.execute(
+            `SELECT pa.*, pi.title AS project_title, pi.project_code
+             FROM project_allocations pa
+             INNER JOIN project_ideas pi ON pi.id = pa.project_id
+             WHERE pa.id = ?
+             LIMIT 1 FOR UPDATE`,
+            [allocationId]
+        );
+        if (allocRows.length === 0) {
+            throw new AppError("Allocation record not found.", 404);
+        }
+
+        const allocation = allocRows[0];
+        if (allocation.status === "CHANGED") {
+            throw new AppError("Cannot modify the faculty mentor on a reassigned allocation.", 400);
+        }
+
+        let facultyUser = null;
+        if (normalizedFacultyId !== null) {
+            const [facultyRows] = await connection.execute(
+                `SELECT id, name FROM users WHERE id = ? AND role = 'FACULTY' AND account_status = 'ACTIVE' LIMIT 1`,
+                [normalizedFacultyId]
+            );
+            if (facultyRows.length === 0) {
+                throw new AppError("Selected faculty mentor was not found or is inactive.", 400);
+            }
+            facultyUser = facultyRows[0];
+        }
+
+        await connection.execute(
+            `UPDATE project_allocations SET faculty_id = ? WHERE id = ?`,
+            [normalizedFacultyId, allocationId]
+        );
+
+        await connection.execute(
+            `UPDATE student_concerns
+             SET faculty_id = ?
+             WHERE allocation_id = ? AND status IN ('PENDING_REVIEW', 'UNDER_DISCUSSION')`,
+            [normalizedFacultyId, allocationId]
+        );
+
+        const studentIds = [];
+        if (allocation.target_type === "TEAM" && allocation.team_id) {
+            await connection.execute(
+                `UPDATE teams SET assigned_faculty_id = ? WHERE id = ?`,
+                [normalizedFacultyId, allocation.team_id]
+            );
+            const [members] = await connection.execute(
+                `SELECT student_id FROM team_members WHERE team_id = ?`,
+                [allocation.team_id]
+            );
+            studentIds.push(...members.map((m) => m.student_id));
+        } else if (allocation.student_id) {
+            studentIds.push(allocation.student_id);
+        }
+
+        if (studentIds.length > 0) {
+            const placeholders = studentIds.map(() => "?").join(", ");
+            await connection.execute(
+                `UPDATE student_profiles SET assigned_faculty_id = ? WHERE user_id IN (${placeholders})`,
+                [normalizedFacultyId, ...studentIds]
+            );
+        }
+
+        if (facultyUser) {
+            await insertNotifications(
+                connection,
+                [facultyUser.id],
+                "Assigned as Faculty Mentor",
+                `You have been assigned to mentor "${allocation.project_title}" (${allocation.allocation_code}).`
+            );
+            await insertNotifications(
+                connection,
+                studentIds,
+                "Faculty Mentor Assigned",
+                `${facultyUser.name} has been assigned as your faculty mentor for "${allocation.project_title}".`
+            );
+        }
 
         await connection.commit();
         return getAllocationById(allocationId, actorUser);

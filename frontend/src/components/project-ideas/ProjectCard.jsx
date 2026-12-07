@@ -3,9 +3,26 @@ import { Eye, CheckCircle2, Users } from "lucide-react";
 
 import { ApprovalBadge, AvailabilityPill, DifficultyBadge, ContributorBadge, LookupBadge } from "./Badges";
 
-function ProjectCard({ project, basePath, onSelect }) {
+function ProjectCard({
+    project,
+    basePath,
+    onSelect,
+    selectionBlockReason = "",
+    selectionBlockLabel = "",
+}) {
     const navigate = useNavigate();
-    const selectable = project.availability_status === "AVAILABLE";
+    const isMultiTeam = Boolean(
+        project.allow_multiple_teams ?? project.multi_team_eligible
+    );
+    const isOpen =
+        project.availability_status === "AVAILABLE" ||
+        (isMultiTeam && project.availability_status === "SELECTED");
+    const selectable = isOpen && !selectionBlockReason;
+    const buttonLabel = !isOpen
+        ? "Not Available"
+        : selectionBlockReason
+          ? selectionBlockLabel || "Restricted"
+          : "Select Project";
 
     return (
         <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
@@ -73,6 +90,7 @@ function ProjectCard({ project, basePath, onSelect }) {
                     type="button"
                     onClick={() => onSelect(project)}
                     disabled={!selectable}
+                    title={selectionBlockReason || ""}
                     className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px] font-semibold transition ${
                         selectable
                             ? "bg-[#23418F] text-white hover:bg-[#1b3577]"
@@ -80,7 +98,7 @@ function ProjectCard({ project, basePath, onSelect }) {
                     }`}
                 >
                     <CheckCircle2 size={15} />
-                    {selectable ? "Select Project" : "Not Available"}
+                    {buttonLabel}
                 </button>
             </div>
         </div>

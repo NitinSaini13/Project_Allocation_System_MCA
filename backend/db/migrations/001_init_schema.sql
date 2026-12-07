@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS project_allocations (
     target_type ENUM('TEAM', 'STUDENT') NOT NULL,
     team_id BIGINT NULL,
     student_id BIGINT NULL,
-    faculty_id BIGINT NOT NULL,
+    faculty_id BIGINT NULL,
     allocation_type ENUM('STUDENT_SELECTED', 'FACULTY_ASSIGNED', 'FACULTY_REASSIGNED') NOT NULL,
     status ENUM('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'CHANGED', 'COMPLETED') NOT NULL DEFAULT 'ASSIGNED',
     progress_percent TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS project_allocations (
     CONSTRAINT fk_pa_project FOREIGN KEY (project_id) REFERENCES project_ideas(id),
     CONSTRAINT fk_pa_team FOREIGN KEY (team_id) REFERENCES teams(id),
     CONSTRAINT fk_pa_student FOREIGN KEY (student_id) REFERENCES users(id),
-    CONSTRAINT fk_pa_faculty FOREIGN KEY (faculty_id) REFERENCES users(id)
+    CONSTRAINT fk_pa_faculty FOREIGN KEY (faculty_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 12. 5-Stage Allocation Milestones (Person 4 / Module 5 Core)
@@ -184,7 +184,7 @@ CREATE TABLE IF NOT EXISTS student_concerns (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     allocation_id BIGINT NOT NULL,
     student_id BIGINT NOT NULL,
-    faculty_id BIGINT NOT NULL,
+    faculty_id BIGINT NULL,
     category ENUM('INTEREST_MISMATCH', 'TECHNOLOGY_ISSUE', 'TEAM_ISSUE', 'PROJECT_DIFFICULTY') NOT NULL,
     reason_summary VARCHAR(255) NOT NULL,
     detailed_explanation TEXT NOT NULL,
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS student_concerns (
     INDEX idx_sc_faculty_status (faculty_id, status),
     CONSTRAINT fk_sc_allocation FOREIGN KEY (allocation_id) REFERENCES project_allocations(id),
     CONSTRAINT fk_sc_student FOREIGN KEY (student_id) REFERENCES users(id),
-    CONSTRAINT fk_sc_faculty FOREIGN KEY (faculty_id) REFERENCES users(id)
+    CONSTRAINT fk_sc_faculty FOREIGN KEY (faculty_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 14. In-Portal Notifications

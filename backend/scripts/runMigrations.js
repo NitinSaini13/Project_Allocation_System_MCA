@@ -72,6 +72,29 @@ const runMigrations = async () => {
             );
         }
 
+        const [allocFacultyCol] = await connection.query(
+            `SELECT IS_NULLABLE AS isNullable
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'project_allocations' AND column_name = 'faculty_id' LIMIT 1`,
+            [dbName]
+        );
+        const [concernFacultyCol] = await connection.query(
+            `SELECT IS_NULLABLE AS isNullable
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'student_concerns' AND column_name = 'faculty_id' LIMIT 1`,
+            [dbName]
+        );
+        if (
+            allocFacultyCol[0]?.isNullable === "NO" ||
+            concernFacultyCol[0]?.isNullable === "NO"
+        ) {
+            const nullableMigrationPath = path.resolve(
+                __dirname,
+                "../db/migrations/003_nullable_faculty.sql"
+            );
+            await connection.query(await fs.readFile(nullableMigrationPath, "utf8"));
+        }
+
         const [tables] = await connection.query("SHOW TABLES");
         const tableNames = tables.map((row) => Object.values(row)[0]);
         console.log(`Migration succeeded on '${dbName}'. Tables (${tableNames.length}):`);

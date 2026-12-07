@@ -3,7 +3,7 @@ import { Download, Plus, Search, Upload, Users, X, RefreshCw } from "lucide-reac
 import { createDirectoryUser, getDirectory, importDirectory, updateDirectoryUser, exportDirectory } from "../../services/directoryService";
 import formatStatusLabel from "../../utils/formatLabel";
 
-const emptyForm = { name: "", email: "", collegeId: "", mobile: "", batch: "2025-27", department: "MCA Department", course: "MCA", semester: "3", section: "", designation: "", status: "ACTIVE" };
+const emptyForm = { name: "", email: "", collegeId: "", mobile: "", batch: "2025-27", department: "MCA Department", course: "MCA", semester: "3", section: "", designation: "", assignedFacultyId: "", status: "ACTIVE" };
 
 export default function DirectoryManagement({ role }) {
     const isStudent = role === "STUDENT";
@@ -21,11 +21,13 @@ export default function DirectoryManagement({ role }) {
     const [modal, setModal] = useState(false);
     const [editing, setEditing] = useState(null);
     const [form, setForm] = useState(emptyForm);
+    const [facultyOptions, setFacultyOptions] = useState([]);
+    const [batchOptions, setBatchOptions] = useState(["2025-27"]);
     const [saving, setSaving] = useState(false);
 
     const load = async () => {
         setLoading(true); setError("");
-        try { const result = await getDirectory(role, { search, status, batch, department, page, limit: 10 }); setRows(result.users || []); setSummary(result.summary || { total: result.pagination?.total || 0, active: 0, pendingActivation: 0 }); setPagination(result.pagination || { page, limit: 10, total: (result.users || []).length, totalPages: 1 }); }
+        try { const result = await getDirectory(role, { search, status, batch, department, page, limit: 10 }); setRows(result.users || []); if (result.batches?.length) setBatchOptions(result.batches); setSummary(result.summary || { total: result.pagination?.total || 0, active: 0, pendingActivation: 0 }); setPagination(result.pagination || { page, limit: 10, total: (result.users || []).length, totalPages: 1 }); }
         catch (e) { setError(e.response?.data?.message || "Unable to load directory."); }
         finally { setLoading(false); }
     };
@@ -36,6 +38,7 @@ export default function DirectoryManagement({ role }) {
                 if (!active) return;
                 setError("");
                 setRows(result.users || []);
+                if (result.batches?.length) setBatchOptions(result.batches);
                 setSummary(result.summary || { total: result.pagination?.total || 0, active: 0, pendingActivation: 0 });
                 setPagination(result.pagination || { page, limit: 10, total: (result.users || []).length, totalPages: 1 });
             })
@@ -51,6 +54,19 @@ export default function DirectoryManagement({ role }) {
         };
     }, [role, search, status, batch, department, page]);
 
+    useEffect(() => {
+        if (!isStudent) return;
+        let active = true;
+        getDirectory("FACULTY", { status: "ACTIVE", limit: 100 })
+            .then((res) => {
+                if (active) setFacultyOptions(res.users || []);
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [isStudent]);
+
     const openAdd = () => { setEditing(null); setForm(emptyForm); setModal(true); };
     const openEdit = (row) => {
         setEditing(row);
@@ -59,6 +75,7 @@ export default function DirectoryManagement({ role }) {
             ...row,
             department: row.department || row.facultyDepartment || emptyForm.department,
             collegeId: row.collegeId || "",
+            assignedFacultyId: row.assignedFacultyId ? String(row.assignedFacultyId) : "",
             status: row.status || "ACTIVE"
         });
         setModal(true);
@@ -105,7 +122,7 @@ export default function DirectoryManagement({ role }) {
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
                 <div className="relative min-w-[220px] flex-1"><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input value={search} onChange={e=>{ setSearch(e.target.value); setPage(1); }} placeholder="Search name, email or College ID" className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-blue-400"/></div>
                 <select value={status} onChange={e=>{ setStatus(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="PENDING_ACTIVATION">Pending Activation</option><option value="ON_LEAVE">On Leave</option><option value="INACTIVE">Inactive</option></select>
-                {isStudent ? <select value={batch} onChange={e=>{ setBatch(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All batches</option><option value="2025-27">2025-27</option><option value="2024-26">2024-26</option></select> : <select value={department} onChange={e=>{ setDepartment(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All departments</option><option value="MCA Department">MCA Department</option></select>}
+                {isStudent ? <select value={batch} onChange={e=>{ setBatch(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All batches</option>{batchOptions.map((b)=><option key={b} value={b}>{b}</option>)}</select> : <select value={department} onChange={e=>{ setDepartment(e.target.value); setPage(1); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All departments</option><option value="MCA Department">MCA Department</option></select>}
                 <button onClick={load} className="rounded-xl border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-50" title="Refresh"><RefreshCw size={17}/></button>
             </div>
             {loading ? <div className="p-12 text-center text-sm text-slate-500">Loading directory…</div> : rows.length === 0 ? <div className="p-12 text-center"><Users className="mx-auto text-slate-300" size={30}/><p className="mt-3 font-semibold text-slate-700">No records found</p><p className="mt-1 text-sm text-slate-500">Try another search or add a new record.</p></div> :
@@ -142,7 +159,7 @@ export default function DirectoryManagement({ role }) {
                     <td className="px-5 py-4"><p className="font-semibold text-slate-900">{r.name}</p><p className="mt-1 text-xs text-slate-500">{r.collegeId}</p></td>
                     <td className="px-5 py-4 text-slate-600">{r.email}</td>
                     <td className="px-5 py-4 text-slate-600">{isStudent ? <>{r.batch || "—"} · Sem {r.semester || "—"}<p className="text-xs text-slate-400">{r.department || "MCA Department"} · {r.course || "MCA"}</p><p className="text-xs text-slate-400">{r.selectedProject || "No project selected"}</p></> : <>{r.facultyDepartment || "MCA Department"}<p className="text-xs text-slate-400">{r.designation || "Designation not set"}</p></>}</td>
-                    <td className="px-5 py-4 text-slate-600">{isStudent ? (r.assignedFacultyName || "Not assigned") : `${r.supervisedProjects || 0} projects · ${r.guidedStudents || 0} students guided`}</td>
+                    <td className="px-5 py-4 text-slate-600">{isStudent ? (r.assignedFacultyName || "No faculty assigned") : `${r.supervisedProjects || 0} projects · ${r.guidedStudents || 0} students guided`}</td>
                     <td className="px-5 py-4 whitespace-nowrap"><span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadgeClass}`}>{formatStatusLabel(rawStatus, "Not Selected")}</span></td>
                     <td className="px-5 py-4 text-right whitespace-nowrap"><button onClick={()=>openEdit(r)} className="font-semibold text-blue-700 hover:underline">Edit</button></td>
                 </tr>;
@@ -161,7 +178,7 @@ export default function DirectoryManagement({ role }) {
                 <div className="mb-5 flex items-center justify-between"><div><h2 className="text-xl font-bold text-slate-900">{editing?"Edit":"Add"} {isStudent?"Student":"Faculty"}</h2><p className="text-sm text-slate-500">Fields marked required must be completed.</p></div><button type="button" onClick={()=>setModal(false)} className="rounded-lg p-2 hover:bg-slate-100"><X size={19}/></button></div>
                 <div className="grid gap-4 sm:grid-cols-2">
                     {[["Full name","name"],["Email address","email"],["College ID","collegeId"],["Mobile number","mobile"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input required={["name","email","collegeId"].includes(key)} type={key==="email"?"email":"text"} value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}
-                    {isStudent ? <>{[["Batch","batch"],["Semester","semester"],["Section","section"],["Department","department"],["Course","course"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}</> : <>{[["Department","department"],["Designation","designation"],["Room number","roomNo"],["Extension","extensionNo"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}</>}
+                    {isStudent ? <>{[["Batch","batch"],["Semester","semester"],["Section","section"],["Department","department"],["Course","course"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}<label className="text-sm font-medium text-slate-700">Assigned faculty mentor<select value={form.assignedFacultyId||""} onChange={e=>setForm({...form,assignedFacultyId:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 outline-none focus:border-blue-400"><option value="">No faculty assigned</option>{facultyOptions.map(f=><option key={f.id} value={f.id}>{f.name} ({f.designation||"Faculty"})</option>)}</select></label></> : <>{[["Department","department"],["Designation","designation"],["Room number","roomNo"],["Extension","extensionNo"]].map(([label,key])=><label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key]||""} onChange={e=>setForm({...form,[key]:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400"/></label>)}</>}
                     {editing && <label className="text-sm font-medium text-slate-700">Account status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option value="ACTIVE">Active</option><option value="ON_LEAVE">On Leave</option><option value="INACTIVE">Inactive</option><option value="PENDING_ACTIVATION">Pending Activation</option></select></label>}
                 </div>
                 {!editing && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-800">A user account will be provisioned through the existing authentication service. The user can activate it using the email link.</p>}

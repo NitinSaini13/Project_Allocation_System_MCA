@@ -150,6 +150,13 @@ function AdminDashboard() {
                     </select>
 
                     <Link
+                        to="/admin/assignments"
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#23418F] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#1b3473]"
+                    >
+                        <ClipboardList size={16} />
+                        Assign Project
+                    </Link>
+                    <Link
                         to="/admin/reports"
                         className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                     >
@@ -437,7 +444,11 @@ function AdminDashboard() {
                                                 {row.target_name}
                                             </td>
                                             <td className="py-3 pr-3 text-xs text-slate-600">
-                                                {row.faculty_name}
+                                                {row.faculty_name || (
+                                                    <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                                                        No faculty assigned
+                                                    </span>
+                                                )}
                                             </td>
                                             <td className="py-3 pr-3">
                                                 <AllocationStatusBadge value={row.status} />

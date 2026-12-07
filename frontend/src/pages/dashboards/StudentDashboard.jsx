@@ -192,10 +192,12 @@ function StudentDashboard() {
                                 Assigned Faculty Mentor
                             </p>
                             <p className="mt-1 text-base font-bold text-slate-900">
-                                {allocation.facultyName}
+                                {allocation.facultyName || "No faculty assigned"}
                             </p>
                             <p className="text-xs text-slate-500">
-                                {allocation.facultyDesignation || "Faculty Supervisor"}
+                                {allocation.facultyName
+                                    ? allocation.facultyDesignation || "Faculty Supervisor"
+                                    : "Awaiting department mentor assignment"}
                             </p>
                         </div>
 
@@ -327,51 +329,65 @@ function StudentDashboard() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 {/* Faculty Information Card */}
                 <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                    <div>
-                        <div className="flex items-center justify-between gap-3">
-                            <h3 className="text-base font-bold text-slate-900">
-                                Faculty Mentor Information
-                            </h3>
-                            <button
-                                type="button"
-                                onClick={() => setShowFacultyModal(true)}
-                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#23418F] transition hover:bg-[#EDF3FF]"
-                            >
-                                View Profile
-                            </button>
-                        </div>
-
-                        <div className="mt-5 flex items-start gap-4">
-                            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#23418F] text-lg font-bold text-white">
-                                {facultyInitials || "F"}
+                    {allocation.facultyName ? (
+                        <div>
+                            <div className="flex items-center justify-between gap-3">
+                                <h3 className="text-base font-bold text-slate-900">
+                                    Faculty Mentor Information
+                                </h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowFacultyModal(true)}
+                                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#23418F] transition hover:bg-[#EDF3FF]"
+                                >
+                                    View Profile
+                                </button>
                             </div>
 
-                            <div className="min-w-0 space-y-1">
-                                <p className="text-base font-bold text-slate-900">
-                                    {allocation.facultyName}
-                                </p>
-                                <p className="text-xs font-medium text-slate-500">
-                                    {allocation.facultyDesignation || "Faculty Mentor"} ·{" "}
-                                    {allocation.facultyDepartment || "MCA Department"}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-slate-600">
-                                    <span className="inline-flex items-center gap-1.5">
-                                        <Mail size={14} className="text-slate-400" />
-                                        {allocation.facultyEmail}
-                                    </span>
-                                    {(allocation.facultyRoomNo || allocation.facultyExtensionNo) && (
+                            <div className="mt-5 flex items-start gap-4">
+                                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#23418F] text-lg font-bold text-white">
+                                    {facultyInitials || "F"}
+                                </div>
+
+                                <div className="min-w-0 space-y-1">
+                                    <p className="text-base font-bold text-slate-900">
+                                        {allocation.facultyName}
+                                    </p>
+                                    <p className="text-xs font-medium text-slate-500">
+                                        {allocation.facultyDesignation || "Faculty Mentor"} ·{" "}
+                                        {allocation.facultyDepartment || "MCA Department"}
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-slate-600">
                                         <span className="inline-flex items-center gap-1.5">
-                                            <MapPin size={14} className="text-slate-400" />
-                                            {allocation.facultyRoomNo || "Office TBD"}
-                                            {allocation.facultyExtensionNo
-                                                ? ` · Ext. ${allocation.facultyExtensionNo}`
-                                                : ""}
+                                            <Mail size={14} className="text-slate-400" />
+                                            {allocation.facultyEmail}
                                         </span>
-                                    )}
+                                        {(allocation.facultyRoomNo || allocation.facultyExtensionNo) && (
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <MapPin size={14} className="text-slate-400" />
+                                                {allocation.facultyRoomNo || "Office TBD"}
+                                                {allocation.facultyExtensionNo
+                                                    ? ` · Ext. ${allocation.facultyExtensionNo}`
+                                                    : ""}
+                                            </span>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    ) : (
+                        <div>
+                            <h3 className="text-base font-bold text-slate-900">
+                                Faculty Mentor Information
+                            </h3>
+                            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                                <p className="font-semibold">No faculty assigned</p>
+                                <p className="mt-1 text-xs text-amber-800">
+                                    A faculty mentor has not been assigned to this project yet. The department coordinator will assign one shortly.
+                                </p>
+                            </div>
+                        </div>
+                    )}
                 </section>
 
                 {/* Team & Allocation Context Card */}

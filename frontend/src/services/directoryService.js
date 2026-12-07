@@ -26,6 +26,8 @@ export const addTeamMembers = async (teamId, memberIds) =>
     (await api.post(`/users/teams/${teamId}/members`, { memberIds })).data;
 export const removeTeamMember = async (teamId, studentId) =>
     (await api.delete(`/users/teams/${teamId}/members/${studentId}`)).data;
+export const updateTeamFaculty = async (teamId, assignedFacultyId) =>
+    (await api.patch(`/users/teams/${teamId}/faculty`, { assignedFacultyId: assignedFacultyId || null })).data;
 
 export const exportDirectory = async (role) => {
     const response = await api.get(`/users/export/${role}`, { responseType: "blob" });

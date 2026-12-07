@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
     ChevronLeft,
     ChevronRight,
     ClipboardList,
     Download,
     Eye,
+    Plus,
     RotateCcw,
     Search,
     UserCheck,
@@ -160,15 +162,25 @@ function AllocationLedger() {
                     </p>
                 </div>
 
-                <button
-                    type="button"
-                    disabled={exporting}
-                    onClick={handleExport}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#0A4FD8] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:brightness-110 disabled:opacity-50"
-                >
-                    <Download size={16} />
-                    {exporting ? "Exporting..." : "Export to Excel"}
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <Link
+                        to={isAdmin ? "/admin/assignments" : "/faculty/assignments"}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-[#23418F] shadow-xs transition hover:bg-slate-50"
+                    >
+                        <Plus size={16} />
+                        Assign Project
+                    </Link>
+
+                    <button
+                        type="button"
+                        disabled={exporting}
+                        onClick={handleExport}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#0A4FD8] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:brightness-110 disabled:opacity-50"
+                    >
+                        <Download size={16} />
+                        {exporting ? "Exporting..." : "Export to Excel"}
+                    </button>
+                </div>
             </div>
 
             {error && (
@@ -330,7 +342,11 @@ function AllocationLedger() {
                                             {row.projectCode}
                                         </td>
                                         <td className="px-4 py-3.5 text-slate-700">
-                                            {row.facultyName}
+                                            {row.facultyName || (
+                                                <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+                                                    No faculty assigned
+                                                </span>
+                                            )}
                                         </td>
                                         <td className="px-4 py-3.5">
                                             <AllocationStatusBadge value={row.allocationType} />

@@ -10,7 +10,7 @@ import {
     X,
 } from "lucide-react";
 import api from "../../services/authService";
-import { getDirectory } from "../../services/directoryService";
+import { getDirectory, updateTeamFaculty } from "../../services/directoryService";
 import { getSystemSettings } from "../../services/adminAnalyticsService";
 
 const fetchTeamsBundle = async () => {
@@ -117,9 +117,10 @@ export default function TeamManagement() {
     }, [teams]);
 
     const availableBatches = useMemo(() => {
-        const set = new Set(["2025-27", "2024-26"]);
+        const set = new Set();
         teams.forEach((t) => t.batch && set.add(t.batch));
         students.forEach((s) => s.batch && set.add(s.batch));
+        if (set.size === 0) set.add("2025-27");
         return Array.from(set).sort().reverse();
     }, [teams, students]);
 
@@ -278,6 +279,24 @@ export default function TeamManagement() {
         }
     };
 
+    const handleTeamFacultyChange = async (team, nextFacultyId) => {
+        try {
+            setSaving(true);
+            setError("");
+            setNotice("");
+            const res = await updateTeamFaculty(
+                team.id,
+                nextFacultyId ? Number(nextFacultyId) : null
+            );
+            setNotice(res.message || "Team faculty mentor updated.");
+            await reloadData();
+        } catch (err) {
+            setError(err.response?.data?.message || "Unable to update team faculty mentor.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
     return (
         <div className="space-y-6">
             {/* Header */}
@@ -432,11 +451,26 @@ export default function TeamManagement() {
                                                 {team.batch}
                                             </td>
                                             <td className="px-4 py-3.5 text-xs text-slate-700">
-                                                {team.facultyName || (
-                                                    <span className="text-slate-400">
-                                                        Not assigned
-                                                    </span>
-                                                )}
+                                                <select
+                                                    value={team.assignedFacultyId || ""}
+                                                    disabled={saving}
+                                                    onChange={(e) =>
+                                                        handleTeamFacultyChange(team, e.target.value)
+                                                    }
+                                                    aria-label={`Faculty mentor for ${team.teamCode}`}
+                                                    className={`w-full min-w-[180px] rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none focus:border-[#0A4FD8] disabled:opacity-60 ${
+                                                        team.assignedFacultyId
+                                                            ? "border-slate-200 bg-white text-slate-700"
+                                                            : "border-amber-200 bg-amber-50 text-amber-800"
+                                                    }`}
+                                                >
+                                                    <option value="">No faculty assigned</option>
+                                                    {faculty.map((f) => (
+                                                        <option key={f.id} value={f.id}>
+                                                            {f.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
                                             </td>
                                             <td className="px-4 py-3.5">
                                                 <p className="mb-1.5 text-xs font-semibold text-slate-500">

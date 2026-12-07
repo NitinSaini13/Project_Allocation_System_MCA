@@ -1,6 +1,7 @@
 import express from "express";
 
 import {
+    assignAllocationFaculty,
     assignProjectByFaculty,
     exportAllocations,
     fetchAllocationDetail,
@@ -94,6 +95,15 @@ router.patch(
     authorizeRoles("FACULTY", "ADMIN"),
     doubleCsrfProtection,
     updateAllocationMilestone
+);
+
+// Assign or change faculty mentor on an allocation
+router.patch(
+    "/:id/faculty",
+    authenticateUser,
+    authorizeRoles("ADMIN"),
+    doubleCsrfProtection,
+    assignAllocationFaculty
 );
 
 export default router;

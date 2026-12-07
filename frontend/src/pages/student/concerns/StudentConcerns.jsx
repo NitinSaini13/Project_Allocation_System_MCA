@@ -397,7 +397,7 @@ function StudentConcerns() {
                             </h2>
                             <p className="mt-1 flex items-center gap-1.5 text-xs text-blue-100">
                                 <UserRound size={14} />
-                                Assigned Mentor: {allocation.facultyName || "Faculty Supervisor"}
+                                Assigned Mentor: {allocation.facultyName || "No faculty assigned"}
                             </p>
                         </div>
                         <Link

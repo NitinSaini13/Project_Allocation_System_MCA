@@ -54,6 +54,7 @@ function App() {
                             <Route path="/admin/students" element={<DirectoryManagement key="STUDENT" role="STUDENT" />} />
                             <Route path="/admin/faculty" element={<DirectoryManagement key="FACULTY" role="FACULTY" />} />
                             <Route path="/admin/teams" element={<TeamManagement />} />
+                            <Route path="/admin/assignments" element={<FacultyProjectAssignment />} />
 
                             {/* Person 3 - Project Ideas */}
                             <Route path="/admin/projects" element={<ProjectManagement role="ADMIN" />} />

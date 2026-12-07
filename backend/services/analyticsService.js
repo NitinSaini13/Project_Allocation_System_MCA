@@ -150,7 +150,7 @@ export const getAdminDashboardAnalytics = async ({ batch = "" } = {}) => {
                 COALESCE(t.team_name, s.name) AS target_name
              FROM project_allocations pa
              JOIN project_ideas pi ON pi.id = pa.project_id
-             JOIN users f ON f.id = pa.faculty_id
+             LEFT JOIN users f ON f.id = pa.faculty_id
              LEFT JOIN teams t ON t.id = pa.team_id
              LEFT JOIN users s ON s.id = pa.student_id
              WHERE 1 = 1 ${batchWhereAlloc}
@@ -377,7 +377,7 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
             DATE_FORMAT(pa.deadline_date, '%Y-%m-%d') AS deadline_date
          FROM project_allocations pa
          JOIN project_ideas pi ON pi.id = pa.project_id
-         JOIN users f ON f.id = pa.faculty_id
+         LEFT JOIN users f ON f.id = pa.faculty_id
          LEFT JOIN teams t ON t.id = pa.team_id
          LEFT JOIN users s ON s.id = pa.student_id
          ${batchWhere}
@@ -397,7 +397,7 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
             DATE_FORMAT(sc.submitted_at, '%Y-%m-%d %H:%i') AS submitted_at
          FROM student_concerns sc
          JOIN users s ON s.id = sc.student_id
-         JOIN users f ON f.id = sc.faculty_id
+         LEFT JOIN users f ON f.id = sc.faculty_id
          JOIN project_allocations pa ON pa.id = sc.allocation_id
          JOIN project_ideas pi ON pi.id = pa.project_id
          ORDER BY sc.submitted_at DESC`
@@ -447,7 +447,12 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
         { header: "Deadline", key: "deadline_date", width: 14 }
     ];
     allocSheet.getRow(1).font = { bold: true };
-    allocSheet.addRows(allocations);
+    allocSheet.addRows(
+        allocations.map((row) => ({
+            ...row,
+            faculty_name: row.faculty_name || "No faculty assigned"
+        }))
+    );
 
     // Sheet 3: Faculty Load
     const facultySheet = workbook.addWorksheet("Faculty Supervision Load");
@@ -476,7 +481,12 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
         { header: "Submitted At", key: "submitted_at", width: 18 }
     ];
     concernsSheet.getRow(1).font = { bold: true };
-    concernsSheet.addRows(concerns);
+    concernsSheet.addRows(
+        concerns.map((row) => ({
+            ...row,
+            faculty_name: row.faculty_name || "No faculty assigned"
+        }))
+    );
 
     return workbook;
 };
