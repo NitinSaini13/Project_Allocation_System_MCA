@@ -1,30 +1,53 @@
-
 import ExcelJS from "exceljs";
+import { Readable } from "node:stream";
 import { db } from "../config/db.js";
 import { createUser } from "../services/userService.js";
 import { requestPasswordSetupOrReset } from "../services/passwordService.js";
 
 // Existing individual account creation - preserved.
-export const createInternalUser =async(req, res) => {
+export const createInternalUser = async (req, res) => {
     let createdUser = null;
 
     try {
-        const {name,email,collegeId,role }=req.body;
+        const { name, email, collegeId, role } = req.body;
 
-        createdUser=await createUser({
+        createdUser = await createUser({
             name,
             email,
             collegeId,
             role,
-            createdBy:req.user.id
+            createdBy: req.user.id
         });
+
+        if (createdUser.role === "STUDENT") {
+            const { batch, department, course, semester, assignedFacultyId } = req.body;
+            await db.execute(
+                `INSERT INTO student_profiles (user_id, batch, department, course, semester, assigned_faculty_id)
+                 VALUES (?, ?, COALESCE(?, 'MCA Department'), COALESCE(?, 'MCA'), ?, ?)
+                 ON DUPLICATE KEY UPDATE batch=COALESCE(VALUES(batch), batch), department=COALESCE(VALUES(department), department),
+                 course=COALESCE(VALUES(course), course), semester=COALESCE(VALUES(semester), semester),
+                 assigned_faculty_id=COALESCE(VALUES(assigned_faculty_id), assigned_faculty_id)`,
+                [createdUser.id, batch || null, department || null, course || null, semester || null, assignedFacultyId || null]
+            );
+        } else if (createdUser.role === "FACULTY") {
+            const { department, designation, roomNo, extensionNo, maxSupervisionLimit } = req.body;
+            await db.execute(
+                `INSERT INTO faculty_profiles (user_id, department, designation, room_no, extension_no, max_supervision_limit)
+                 VALUES (?, COALESCE(?, 'MCA Department'), ?, ?, ?, COALESCE(?, 10))
+                 ON DUPLICATE KEY UPDATE department=COALESCE(VALUES(department), department),
+                 designation=COALESCE(VALUES(designation), designation), room_no=COALESCE(VALUES(room_no), room_no),
+                 extension_no=COALESCE(VALUES(extension_no), extension_no),
+                 max_supervision_limit=COALESCE(VALUES(max_supervision_limit), max_supervision_limit)`,
+                [createdUser.id, department || null, designation || null, roomNo || null, extensionNo || null, maxSupervisionLimit || null]
+            );
+        }
 
         await requestPasswordSetupOrReset(createdUser.email);
 
         return res.status(201).json({
-            success:true,
-            message:"Account created and activation email sent.",
-            user:createdUser
+            success: true,
+            message: "Account created and activation email sent.",
+            user: createdUser
         });
 
     } catch (error) {
@@ -50,29 +73,45 @@ export const createInternalUser =async(req, res) => {
 
 
 // Convert Excel cell values into strings.
-const getCellValue=(row,columnIndex) => {
+const getCellValue = (row, columnIndex) => {
     return String(row.getCell(columnIndex).text || "").trim();
 };
 
 
 // Common Excel import function for Students and Faculty.
-const importUsersByRole=async(req, res, role) => {
+const importUsersByRole = async (req, res, role) => {
     try {
-        if (!req.file){
+        if (!req.file) {
             return res.status(400).json({
-                success:false,
-                message:"Please upload an Excel file."
+                success: false,
+                message: "Please upload an Excel file."
             });
         }
 
-        const workbook=new ExcelJS.Workbook();
+        const extension = String(req.file.originalname || "")
+            .toLowerCase()
+            .split(".")
+            .pop();
+
+        if (!["xlsx", "csv"].includes(extension)) {
+            return res.status(400).json({
+                success: false,
+                message: "Only .xlsx and .csv files are supported."
+            });
+        }
+
+        const workbook = new ExcelJS.Workbook();
 
         try {
-            await workbook.xlsx.load(req.file.buffer);
+            if (extension === "csv") {
+                await workbook.csv.read(Readable.from([req.file.buffer]));
+            } else {
+                await workbook.xlsx.load(req.file.buffer);
+            }
         } catch {
             return res.status(400).json({
-                success:false,
-                message:"Invalid Excel file. Please upload a valid .xlsx file."
+                success: false,
+                message: "Invalid file. Please upload a valid .xlsx or .csv file."
             });
         }
 
@@ -80,30 +119,32 @@ const importUsersByRole=async(req, res, role) => {
 
         if (!worksheet) {
             return res.status(400).json({
-                success:false,
-                message:"The Excel file contains no worksheet."
+                success: false,
+                message: "The Excel file contains no worksheet."
             });
         }
 
-        // Read column headings from the first row.
-        const headerRow =worksheet.getRow(1);
-        const headers ={};
+        // Normalize headers: facultyId, Faculty ID and faculty_id are equivalent.
+        const normalizeHeader = (value) =>
+            String(value || "")
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "");
 
-        headerRow.eachCell((cell, columnNumber) => {
-            const header = cell.text.trim().toLowerCase();
-            if (header) {
-                headers[header]=columnNumber;
-            }
+        const headers = {};
+
+        worksheet.getRow(1).eachCell((cell, columnNumber) => {
+            const header = normalizeHeader(cell.text);
+            if (header) headers[header] = columnNumber;
         });
 
-        const requiredColumns =
-            role === "STUDENT"
-                ? ["name","email","collegeid","section"]
-                : ["name","email","collegeid"];
+        const idColumn = role === "STUDENT" ? "collegeid" : "facultyid";
 
-        const missingColumns = requiredColumns.filter(
-            column => !headers[column]
-        );
+        const requiredColumns = role === "STUDENT"
+            ? ["name", "email", "collegeid", "section"]
+            : ["name", "email", "facultyid"];
+
+        const missingColumns = requiredColumns.filter(column => !headers[column]);
 
         if (missingColumns.length > 0) {
             return res.status(400).json({
@@ -113,15 +154,16 @@ const importUsersByRole=async(req, res, role) => {
             });
         }
 
-        // Collect non-empty data rows.
+        const getValue = (row, column) => {
+            const columnIndex = headers[normalizeHeader(column)];
+            return columnIndex ? getCellValue(row, columnIndex) : "";
+        };
+
         const dataRows = [];
 
         for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber++) {
             const row = worksheet.getRow(rowNumber);
-
-            if (row.hasValues) {
-                dataRows.push(row);
-            }
+            if (row.hasValues) dataRows.push(row);
         }
 
         if (dataRows.length === 0) {
@@ -141,42 +183,69 @@ const importUsersByRole=async(req, res, role) => {
         const created = [];
         const failed = [];
         const emailFailed = [];
-
         const seenEmails = new Set();
         const seenCollegeIds = new Set();
 
-        // Process each record independently.
         for (const row of dataRows) {
             const rowNumber = row.number;
+            let createdUser = null;
 
-            const name = getCellValue(row, headers.name);
-            const email = getCellValue(row, headers.email).toLowerCase();
-            const collegeId = getCellValue(row, headers.collegeid);
-            const section =
-                role === "STUDENT"
-                    ? getCellValue(row, headers.section)
-                    : null;
+            const name = getValue(row, "name");
+            const email = getValue(row, "email").toLowerCase();
+            const collegeId = getValue(row, idColumn);
+            const section = role === "STUDENT" ? getValue(row, "section") : null;
+
+            // Faculty-specific fields.
+            const mobile = role === "FACULTY" ? getValue(row, "mobile") : null;
+            const department = role === "FACULTY" ? getValue(row, "department") : null;
+            const designation = role === "FACULTY" ? getValue(row, "designation") : null;
+            const roomNo = role === "FACULTY" ? getValue(row, "roomNo") : null;
+            const extensionNo = role === "FACULTY" ? getValue(row, "extensionNo") : null;
+            const maxSupervisionLimit = role === "FACULTY"
+                ? getValue(row, "maxSupervisionLimit")
+                : null;
 
             try {
-                if(!name || !email || !collegeId) {
+                if (!name || !email || !collegeId) {
                     throw new Error(
-                        "Name, email and college ID are required."
+                        role === "FACULTY"
+                            ? "Name, email and faculty ID are required."
+                            : "Name, email and college ID are required."
                     );
                 }
 
-                if(role === "STUDENT" && !section) {
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    throw new Error("Invalid email address.");
+                }
+
+                if (role === "STUDENT" && !section) {
                     throw new Error("Student section is required.");
                 }
 
-                if(seenEmails.has(email)) {
+                if (mobile && mobile.length > 20) {
+                    throw new Error("Mobile number cannot exceed 20 characters.");
+                }
+
+                if (
+                    role === "FACULTY" &&
+                    maxSupervisionLimit !== "" &&
+                    (!/^\d+$/.test(maxSupervisionLimit) ||
+                        Number(maxSupervisionLimit) < 0)
+                ) {
+                    throw new Error(
+                        "Maximum supervision limit must be a non-negative number."
+                    );
+                }
+
+                if (seenEmails.has(email)) {
                     throw new Error("Duplicate email within this Excel file.");
                 }
 
-                if(seenCollegeIds.has(collegeId.toLowerCase())) {
-                    throw new Error("Duplicate college ID within this Excel file.");
+                if (seenCollegeIds.has(collegeId.toLowerCase())) {
+                    throw new Error("Duplicate ID within this Excel file.");
                 }
 
-                const user=await createUser({
+                const user = await createUser({
                     name,
                     email,
                     collegeId,
@@ -184,6 +253,40 @@ const importUsersByRole=async(req, res, role) => {
                     section,
                     createdBy: req.user.id
                 });
+
+                createdUser = user;
+
+                if (role === "STUDENT") {
+                    await db.execute(
+                        "INSERT IGNORE INTO student_profiles (user_id) VALUES (?)",
+                        [user.id]
+                    );
+                } else {
+                    await db.execute(
+                        "UPDATE users SET mobile = ? WHERE id = ?",
+                        [mobile || null, user.id]
+                    );
+
+                    await db.execute(
+                        `INSERT INTO faculty_profiles
+                            (user_id, department, designation, room_no, extension_no, max_supervision_limit)
+                         VALUES (?, COALESCE(?, 'MCA Department'), ?, ?, ?, COALESCE(?, 10))
+                         ON DUPLICATE KEY UPDATE
+                            department = VALUES(department),
+                            designation = VALUES(designation),
+                            room_no = VALUES(room_no),
+                            extension_no = VALUES(extension_no),
+                            max_supervision_limit = VALUES(max_supervision_limit)`,
+                        [
+                            user.id,
+                            department || null,
+                            designation || null,
+                            roomNo || null,
+                            extensionNo || null,
+                            maxSupervisionLimit !== "" ? Number(maxSupervisionLimit) : null
+                        ]
+                    );
+                }
 
                 seenEmails.add(email);
                 seenCollegeIds.add(collegeId.toLowerCase());
@@ -210,6 +313,20 @@ const importUsersByRole=async(req, res, role) => {
                 }
 
             } catch (error) {
+                if (createdUser) {
+                    try {
+                        await db.execute(
+                            "DELETE FROM users WHERE id = ? AND password_hash IS NULL",
+                            [createdUser.id]
+                        );
+                    } catch (cleanupError) {
+                        console.error(
+                            "Imported account cleanup failed:",
+                            cleanupError.message
+                        );
+                    }
+                }
+
                 failed.push({
                     row: rowNumber,
                     name,
@@ -254,4 +371,778 @@ export const importStudents = async (req, res) => {
 // Faculty Excel import.
 export const importFaculty = async (req, res) => {
     return importUsersByRole(req, res, "FACULTY");
+};
+
+
+// Directory listing with profile and allocation summaries.
+export const listDirectoryUsers = async (req, res) => {
+    const role = String(req.params.role || "").toUpperCase();
+
+    if (!["STUDENT", "FACULTY"].includes(role)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid directory type."
+        });
+    }
+
+    try {
+        const search = String(req.query.search || "").trim();
+        const status = String(req.query.status || "").trim().toUpperCase();
+        const batch = String(req.query.batch || "").trim();
+        const department = String(req.query.department || "").trim();
+        const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+        const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 10));
+        const offset = (page - 1) * limit;
+
+        const conditions = ["u.role = ?"];
+        const params = [role];
+
+        if (search) {
+            conditions.push("(u.name LIKE ? OR u.email LIKE ? OR u.college_id LIKE ?)");
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+        }
+
+        if (status && ["ACTIVE", "ON_LEAVE", "INACTIVE", "PENDING_ACTIVATION"].includes(status)) {
+            conditions.push("u.account_status = ?");
+            params.push(status);
+        }
+
+        if (role === "STUDENT" && batch) {
+            conditions.push("sp.batch = ?");
+            params.push(batch);
+        }
+
+        if (role === "FACULTY" && department) {
+            conditions.push("fp.department = ?");
+            params.push(department);
+        }
+
+        const where = conditions.join(" AND ");
+
+        const [countRows] = await db.execute(
+            `SELECT COUNT(*) AS total,
+                    SUM(u.account_status = 'ACTIVE') AS active,
+                    SUM(u.account_status = 'PENDING_ACTIVATION') AS pendingActivation
+             FROM users u
+             LEFT JOIN student_profiles sp ON sp.user_id = u.id
+             LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+             WHERE ${where}`,
+            params
+        );
+
+        const [rows] = await db.execute(
+            `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
+                    u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl,
+                    u.account_status AS status, u.section, u.created_at AS createdAt,
+                    sp.batch, sp.department, sp.course, sp.semester,
+                    sp.assigned_faculty_id AS assignedFacultyId,
+                    COALESCE(sf.name, tf.name) AS assignedFacultyName,
+                    fp.department AS facultyDepartment, fp.designation,
+                    fp.room_no AS roomNo, fp.extension_no AS extensionNo,
+                    (SELECT pi.title
+                       FROM project_allocations pa
+                       JOIN project_ideas pi ON pi.id = pa.project_id
+                       LEFT JOIN team_members tm ON tm.team_id = pa.team_id
+                      WHERE (pa.student_id = u.id OR tm.student_id = u.id)
+                        AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS')
+                      ORDER BY pa.created_at DESC LIMIT 1) AS selectedProject,
+                    (SELECT pa.status
+                       FROM project_allocations pa
+                       LEFT JOIN team_members tm ON tm.team_id = pa.team_id
+                      WHERE (pa.student_id = u.id OR tm.student_id = u.id)
+                        AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS')
+                      ORDER BY pa.created_at DESC LIMIT 1) AS allocationStatus,
+                    (SELECT COUNT(*) FROM project_allocations pa
+                      WHERE pa.faculty_id = u.id AND pa.status <> 'CHANGED') AS supervisedProjects,
+                    (SELECT COUNT(DISTINCT guided.student_id)
+                       FROM (
+                           SELECT pa.faculty_id, pa.student_id
+                           FROM project_allocations pa
+                           WHERE pa.student_id IS NOT NULL AND pa.status <> 'CHANGED'
+                           UNION
+                           SELECT pa.faculty_id, tm.student_id
+                           FROM project_allocations pa
+                           JOIN team_members tm ON tm.team_id = pa.team_id
+                           WHERE pa.status <> 'CHANGED'
+                       ) guided
+                      WHERE guided.faculty_id = u.id) AS guidedStudents
+             FROM users u
+             LEFT JOIN student_profiles sp ON sp.user_id = u.id
+             LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+             LEFT JOIN users sf ON sf.id = sp.assigned_faculty_id
+             LEFT JOIN (
+                 SELECT student_id, MIN(team_id) AS team_id
+                 FROM team_members
+                 GROUP BY student_id
+             ) student_team ON student_team.student_id = u.id
+             LEFT JOIN teams t ON t.id = student_team.team_id
+             LEFT JOIN users tf ON tf.id = t.assigned_faculty_id
+             WHERE ${where}
+             ORDER BY u.name ASC
+             LIMIT ${limit} OFFSET ${offset}`,
+            params
+        );
+
+        const total = Number(countRows[0]?.total || 0);
+
+        return res.json({
+            success: true,
+            users: rows,
+            summary: {
+                total: Number(countRows[0]?.total || 0),
+                active: Number(countRows[0]?.active || 0),
+                pendingActivation: Number(countRows[0]?.pendingActivation || 0)
+            },
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit)
+            }
+        });
+
+    } catch (error) {
+        console.error("Directory listing error:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to load directory."
+        });
+    }
+};
+
+
+export const updateDirectoryUser = async (req, res) => {
+    const id = Number(req.params.id);
+    const role = req.params.role.toUpperCase();
+
+    const {
+        name,
+        email,
+        collegeId,
+        mobile,
+        alternateEmail,
+        status,
+        batch,
+        department,
+        course,
+        semester,
+        assignedFacultyId,
+        section,
+        designation,
+        roomNo,
+        extensionNo,
+        maxSupervisionLimit
+    } = req.body;
+
+    if (!Number.isInteger(id) || id <= 0 || !["STUDENT", "FACULTY"].includes(role)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid user."
+        });
+    }
+
+    try {
+        const [existing] = await db.execute(
+            "SELECT id FROM users WHERE id = ? AND role = ?",
+            [id, role]
+        );
+
+        if (!existing.length) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found."
+            });
+        }
+
+        if (status && !["ACTIVE", "ON_LEAVE", "INACTIVE", "PENDING_ACTIVATION"].includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid account status."
+            });
+        }
+
+        if (assignedFacultyId !== undefined && assignedFacultyId !== null && assignedFacultyId !== "") {
+            const [faculty] = await db.execute(
+                "SELECT id FROM users WHERE id = ? AND role = 'FACULTY'",
+                [Number(assignedFacultyId)]
+            );
+
+            if (!faculty.length) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Assigned faculty must be a valid faculty account."
+                });
+            }
+        }
+
+        await db.execute(
+            `UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email),
+             college_id = COALESCE(?, college_id), mobile = COALESCE(?, mobile),
+             alternate_email = COALESCE(?, alternate_email),
+             account_status = COALESCE(?, account_status),
+             section = COALESCE(?, section) WHERE id = ?`,
+            [
+                name?.trim() || null,
+                email?.trim().toLowerCase() || null,
+                collegeId?.trim() || null,
+                mobile ?? null,
+                alternateEmail ?? null,
+                status || null,
+                role === "STUDENT" ? (section ?? null) : null,
+                id
+            ]
+        );
+
+        if (role === "STUDENT") {
+            await db.execute(
+                `INSERT INTO student_profiles (user_id, batch, department, course, semester, assigned_faculty_id)
+                 VALUES (?, ?, COALESCE(?, 'MCA Department'), COALESCE(?, 'MCA'), ?, ?)
+                 ON DUPLICATE KEY UPDATE batch=VALUES(batch), department=VALUES(department),
+                 course=VALUES(course), semester=VALUES(semester), assigned_faculty_id=VALUES(assigned_faculty_id)`,
+                [id, batch ?? null, department ?? null, course ?? null, semester ?? null, assignedFacultyId || null]
+            );
+        } else {
+            await db.execute(
+                `INSERT INTO faculty_profiles (user_id, department, designation, room_no, extension_no, max_supervision_limit)
+                 VALUES (?, COALESCE(?, 'MCA Department'), ?, ?, ?, COALESCE(?, 10))
+                 ON DUPLICATE KEY UPDATE department=VALUES(department), designation=VALUES(designation),
+                 room_no=VALUES(room_no), extension_no=VALUES(extension_no), max_supervision_limit=VALUES(max_supervision_limit)`,
+                [id, department || null, designation || null, roomNo || null, extensionNo || null, maxSupervisionLimit || null]
+            );
+        }
+
+        res.json({
+            success: true,
+            message: "Directory record updated."
+        });
+
+    } catch (error) {
+        res.status(error.code === "ER_DUP_ENTRY" ? 409 : 500).json({
+            success: false,
+            message: error.code === "ER_DUP_ENTRY"
+                ? "Email or College ID already exists."
+                : "Unable to update record."
+        });
+    }
+};
+
+
+export const getMyProfile = async (req, res) => {
+    try {
+        const [rows] = await db.execute(
+            `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
+                    u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl, u.role,
+                    sp.batch, sp.department, sp.course, sp.semester,
+                    sp.excel_synced_at AS excelSyncedAt,
+                    f.name AS assignedFacultyName,
+                    fp.designation AS facultyDesignation, fp.room_no AS facultyRoom,
+                    t.id AS teamId, t.team_code AS teamCode, t.team_name AS teamName,
+                    t.leader_student_id AS leaderStudentId
+             FROM users u
+             LEFT JOIN student_profiles sp ON sp.user_id = u.id
+             LEFT JOIN team_members tm ON tm.student_id = u.id
+             LEFT JOIN teams t ON t.id = tm.team_id
+             LEFT JOIN users f ON f.id = COALESCE(sp.assigned_faculty_id, t.assigned_faculty_id)
+             LEFT JOIN faculty_profiles fp ON fp.user_id = f.id
+             WHERE u.id = ? LIMIT 1`,
+            [req.user.id]
+        );
+
+        if (!rows.length) {
+            return res.status(404).json({
+                success: false,
+                message: "Profile not found."
+            });
+        }
+
+        const profile = rows[0];
+
+        if (profile.teamId) {
+            const [members] = await db.execute(
+                `SELECT u.id, u.name, u.college_id AS collegeId,
+                       (u.id = (SELECT leader_student_id FROM teams WHERE id = ?)) AS isLeader
+                 FROM team_members tm JOIN users u ON u.id = tm.student_id
+                 WHERE tm.team_id = ? ORDER BY u.name`,
+                [profile.teamId, profile.teamId]
+            );
+
+            profile.teamMembers = members;
+            profile.isTeamLeader = Number(profile.leaderStudentId) === Number(req.user.id);
+        } else {
+            profile.teamMembers = [];
+        }
+
+        const [allocation] = await db.execute(
+            `SELECT pa.allocation_code AS allocationCode, pa.status AS projectStatus,
+                    pa.allocation_type AS allocationType, pi.title AS projectTitle,
+                    pi.project_code AS projectId
+             FROM project_allocations pa JOIN project_ideas pi ON pi.id = pa.project_id
+             WHERE (pa.student_id = ? OR pa.team_id = ?)
+               AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS')
+             ORDER BY pa.created_at DESC LIMIT 1`,
+            [req.user.id, profile.teamId || -1]
+        );
+
+        profile.project = allocation[0] || null;
+        delete profile.leaderStudentId;
+
+        res.json({
+            success: true,
+            profile
+        });
+
+    } catch (error) {
+        console.error("Profile fetch error:", error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Unable to load profile."
+        });
+    }
+};
+
+
+export const updateMyProfile = async (req, res) => {
+    const { name, mobile, alternateEmail } = req.body;
+
+    if (!name || !String(name).trim()) {
+        return res.status(400).json({
+            success: false,
+            message: "Name is required."
+        });
+    }
+
+    const normalizedMobile = mobile == null ? null : String(mobile).trim();
+
+    const normalizedAlternateEmail =
+        alternateEmail == null || !String(alternateEmail).trim()
+            ? null
+            : String(alternateEmail).trim().toLowerCase();
+
+    if (String(name).trim().length > 150) {
+        return res.status(400).json({
+            success: false,
+            message: "Name cannot exceed 150 characters."
+        });
+    }
+
+    if (normalizedMobile && normalizedMobile.length > 20) {
+        return res.status(400).json({
+            success: false,
+            message: "Mobile number cannot exceed 20 characters."
+        });
+    }
+
+    if (
+        normalizedAlternateEmail &&
+        (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedAlternateEmail) ||
+            normalizedAlternateEmail.length > 255)
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Please provide a valid alternate email address."
+        });
+    }
+
+    try {
+        await db.execute(
+            "UPDATE users SET name = ?, mobile = ?, alternate_email = ? WHERE id = ?",
+            [String(name).trim(), normalizedMobile || null, normalizedAlternateEmail, req.user.id]
+        );
+
+        res.json({
+            success: true,
+            message: "Profile updated successfully."
+        });
+
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "Unable to update profile."
+        });
+    }
+};
+
+
+export const listTeams = async (req, res) => {
+    try {
+        const [teams] = await db.execute(
+            `SELECT t.id, t.team_code AS teamCode, t.team_name AS teamName, t.batch,
+                    t.leader_student_id AS leaderStudentId, t.assigned_faculty_id AS assignedFacultyId,
+                    l.name AS leaderName, f.name AS facultyName, COUNT(tm.student_id) AS memberCount
+             FROM teams t JOIN users l ON l.id=t.leader_student_id
+             LEFT JOIN users f ON f.id=t.assigned_faculty_id
+             LEFT JOIN team_members tm ON tm.team_id=t.id
+             GROUP BY t.id ORDER BY t.created_at DESC`
+        );
+
+        res.json({
+            success: true,
+            teams
+        });
+
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "Unable to load teams."
+        });
+    }
+};
+
+
+export const createTeam = async (req, res) => {
+    const {
+        teamName,
+        teamCode,
+        batch,
+        leaderStudentId,
+        memberIds = [],
+        assignedFacultyId = null
+    } = req.body;
+
+    if (!teamName?.trim() || !teamCode?.trim() || !batch?.trim() ||
+        !leaderStudentId || !Array.isArray(memberIds)) {
+        return res.status(400).json({
+            success: false,
+            message: "Team name, code, batch and leader are required."
+        });
+    }
+
+    const ids = [...new Set([Number(leaderStudentId), ...memberIds.map(Number)])];
+
+    if (ids.some((studentId) => !Number.isSafeInteger(studentId) || studentId <= 0)) {
+        return res.status(400).json({
+            success: false,
+            message: "Team members must have valid student IDs."
+        });
+    }
+
+    if (teamName.trim().length > 100 || teamCode.trim().length > 32 || batch.trim().length > 16) {
+        return res.status(400).json({
+            success: false,
+            message: "Team name, code or batch exceeds the allowed length."
+        });
+    }
+
+    let connection;
+
+    try {
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+
+        const [[settings]] = await connection.query(
+            "SELECT max_team_size AS maxTeamSize FROM system_settings WHERE id=1"
+        );
+
+        if (settings && ids.length > Number(settings.maxTeamSize)) {
+            throw new Error(`Teams may contain at most ${settings.maxTeamSize} students.`);
+        }
+
+        const [students] = await connection.query(
+            `SELECT u.id, sp.batch FROM users u
+             LEFT JOIN student_profiles sp ON sp.user_id=u.id
+             WHERE u.id IN (${ids.map(() => "?").join(",")})
+             AND u.role='STUDENT' FOR UPDATE`,
+            ids
+        );
+
+        if (students.length !== ids.length) {
+            throw new Error("Every team member must be a valid student.");
+        }
+
+        if (students.some((student) => student.batch && student.batch !== batch.trim())) {
+            throw new Error("All team members must belong to the selected batch.");
+        }
+
+        const [existingMemberships] = await connection.query(
+            `SELECT student_id FROM team_members
+             WHERE student_id IN (${ids.map(() => "?").join(",")})`,
+            ids
+        );
+
+        if (existingMemberships.length) {
+            throw new Error("A student is already assigned to another team.");
+        }
+
+        if (assignedFacultyId) {
+            const [faculty] = await connection.execute(
+                "SELECT id FROM users WHERE id=? AND role='FACULTY'",
+                [Number(assignedFacultyId)]
+            );
+
+            if (!faculty.length) {
+                throw new Error("Assigned supervisor must be a valid faculty account.");
+            }
+        }
+
+        const [result] = await connection.execute(
+            "INSERT INTO teams (team_code, team_name, batch, leader_student_id, assigned_faculty_id) VALUES (?, ?, ?, ?, ?)",
+            [teamCode.trim(), teamName.trim(), batch.trim(), Number(leaderStudentId), assignedFacultyId || null]
+        );
+
+        for (const studentId of ids) {
+            await connection.execute(
+                "INSERT INTO team_members (team_id, student_id) VALUES (?, ?)",
+                [result.insertId, studentId]
+            );
+        }
+
+        await connection.commit();
+
+        res.status(201).json({
+            success: true,
+            teamId: result.insertId,
+            message: "Team created."
+        });
+
+    } catch (error) {
+        if (connection) await connection.rollback();
+
+        res.status(error.code === "ER_DUP_ENTRY" ? 409 : 400).json({
+            success: false,
+            message: error.message || "Unable to create team."
+        });
+
+    } finally {
+        connection?.release();
+    }
+};
+
+
+export const addTeamMembers = async (req, res) => {
+    const teamId = Number(req.params.id);
+    const rawIds = req.body.memberIds;
+
+    if (!Number.isSafeInteger(teamId) || teamId <= 0 || !Array.isArray(rawIds)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid team or member list."
+        });
+    }
+
+    const memberIds = [...new Set(rawIds.map(Number))];
+
+    if (memberIds.some((studentId) => !Number.isSafeInteger(studentId) || studentId <= 0)) {
+        return res.status(400).json({
+            success: false,
+            message: "Team members must have valid student IDs."
+        });
+    }
+
+    if (!memberIds.length) {
+        return res.status(400).json({
+            success: false,
+            message: "Select at least one student."
+        });
+    }
+
+    let connection;
+
+    try {
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+
+        const [team] = await connection.execute(
+            "SELECT id, batch FROM teams WHERE id = ? FOR UPDATE",
+            [teamId]
+        );
+
+        if (!team.length) throw new Error("Team not found.");
+
+        const [[settings]] = await connection.query(
+            "SELECT max_team_size AS maxTeamSize FROM system_settings WHERE id=1"
+        );
+
+        const [[current]] = await connection.query(
+            "SELECT COUNT(*) AS memberCount FROM team_members WHERE team_id=?",
+            [teamId]
+        );
+
+        if (settings && Number(current.memberCount) + memberIds.length > Number(settings.maxTeamSize)) {
+            throw new Error(`Teams may contain at most ${settings.maxTeamSize} students.`);
+        }
+
+        const [students] = await connection.query(
+            `SELECT u.id, sp.batch FROM users u
+             LEFT JOIN student_profiles sp ON sp.user_id=u.id
+             WHERE u.id IN (${memberIds.map(() => "?").join(",")})
+             AND u.role='STUDENT' FOR UPDATE`,
+            memberIds
+        );
+
+        if (students.length !== memberIds.length) {
+            throw new Error("All selected members must be students.");
+        }
+
+        if (students.some((student) => student.batch && student.batch !== team[0].batch)) {
+            throw new Error("All team members must belong to the team's batch.");
+        }
+
+        const [alreadyAssigned] = await connection.query(
+            `SELECT student_id FROM team_members
+             WHERE student_id IN (${memberIds.map(() => "?").join(",")})`,
+            memberIds
+        );
+
+        if (alreadyAssigned.length) {
+            throw new Error("A student is already assigned to a team.");
+        }
+
+        for (const studentId of memberIds) {
+            await connection.execute(
+                "INSERT INTO team_members (team_id, student_id) VALUES (?, ?)",
+                [teamId, studentId]
+            );
+        }
+
+        await connection.commit();
+
+        res.json({
+            success: true,
+            message: "Team members added."
+        });
+
+    } catch (error) {
+        if (connection) await connection.rollback();
+
+        res.status(400).json({
+            success: false,
+            message: error.message || "Unable to add team members."
+        });
+
+    } finally {
+        connection?.release();
+    }
+};
+
+
+export const removeTeamMember = async (req, res) => {
+    try {
+        const teamId = Number(req.params.id);
+        const studentId = Number(req.params.studentId);
+
+        if (!Number.isSafeInteger(teamId) || teamId <= 0 ||
+            !Number.isSafeInteger(studentId) || studentId <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid team member."
+            });
+        }
+
+        const [teams] = await db.execute(
+            "SELECT leader_student_id FROM teams WHERE id = ?",
+            [teamId]
+        );
+
+        if (!teams.length) {
+            return res.status(404).json({
+                success: false,
+                message: "Team not found."
+            });
+        }
+
+        if (Number(teams[0].leader_student_id) === studentId) {
+            return res.status(400).json({
+                success: false,
+                message: "Transfer team leadership before removing the leader."
+            });
+        }
+
+        const [result] = await db.execute(
+            "DELETE FROM team_members WHERE team_id = ? AND student_id = ?",
+            [teamId, studentId]
+        );
+
+        if (!result.affectedRows) {
+            return res.status(404).json({
+                success: false,
+                message: "Team membership not found."
+            });
+        }
+
+        res.json({
+            success: true,
+            message: "Team member removed."
+        });
+
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "Unable to remove team member."
+        });
+    }
+};
+
+
+export const exportDirectory = async (req, res) => {
+    const role = String(req.params.role || "").toUpperCase();
+
+    if (!["STUDENT", "FACULTY"].includes(role)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid directory type."
+        });
+    }
+
+    try {
+        const [rows] = await db.execute(
+            role === "STUDENT"
+                ? `SELECT u.name, u.college_id AS collegeId, u.email, u.mobile,
+                          sp.batch, sp.department, sp.course, sp.semester,
+                          u.section, u.account_status AS status, f.name AS assignedFaculty
+                   FROM users u
+                   LEFT JOIN student_profiles sp ON sp.user_id=u.id
+                   LEFT JOIN users f ON f.id=sp.assigned_faculty_id
+                   WHERE u.role='STUDENT'
+                   ORDER BY u.name`
+                : `SELECT u.name, u.college_id AS facultyId, u.email, u.mobile,
+                          fp.department, fp.designation,
+                          fp.room_no AS roomNo,
+                          fp.extension_no AS extensionNo,
+                          fp.max_supervision_limit AS maxSupervisionLimit,
+                          u.account_status AS status
+                   FROM users u
+                   LEFT JOIN faculty_profiles fp ON fp.user_id=u.id
+                   WHERE u.role='FACULTY'
+                   ORDER BY u.name`
+        );
+
+        const workbook = new ExcelJS.Workbook();
+        const sheet = workbook.addWorksheet(
+            role === "STUDENT" ? "Students" : "Faculty"
+        );
+
+        sheet.columns = rows.length
+            ? Object.keys(rows[0]).map(key => ({
+                header: key,
+                key,
+                width: Math.min(30, Math.max(14, key.length + 4))
+            }))
+            : [{ header: "No records", key: "empty", width: 20 }];
+
+        sheet.addRows(rows);
+        sheet.getRow(1).font = { bold: true };
+
+        res.setHeader(
+            "Content-Type",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+
+        res.setHeader(
+            "Content-Disposition",
+            `attachment; filename=${role.toLowerCase()}-directory.xlsx`
+        );
+
+        await workbook.xlsx.write(res);
+        res.end();
+
+    } catch (error) {
+        console.error("Directory export error:", error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Unable to export directory."
+        });
+    }
 };

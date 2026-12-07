@@ -1,49 +1,34 @@
-
 import express from "express";
-
 import {
-    createInternalUser,
-    importStudents,
-    importFaculty
+    createInternalUser, importStudents, importFaculty,
+    listDirectoryUsers, updateDirectoryUser, getMyProfile,
+    updateMyProfile, listTeams, createTeam, addTeamMembers, removeTeamMember, exportDirectory
 } from "../controllers/userController.js";
-
-import {
-    authenticateUser,
-    authorizeRoles
-} from "../middleware/authMiddleware.js";
-
+import { authenticateUser, authorizeRoles } from "../middleware/authMiddleware.js";
 import { doubleCsrfProtection } from "../middleware/csrfMiddleware.js";
 import { uploadExcel } from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
+router.use(authenticateUser);
+
+// Student and faculty directories.
+router.get("/directory/:role", authorizeRoles("ADMIN"), listDirectoryUsers);
+router.get("/export/:role", authorizeRoles("ADMIN"), exportDirectory);
+router.patch("/directory/:role/:id", authorizeRoles("ADMIN"), doubleCsrfProtection, updateDirectoryUser);
+
+// Current student profile.
+router.get("/profile/me", authorizeRoles("STUDENT"), getMyProfile);
+router.put("/profile/me", authorizeRoles("STUDENT"), doubleCsrfProtection, updateMyProfile);
+
+// Team data is shared read-only with faculty; administrators can create teams.
+router.get("/teams", authorizeRoles("ADMIN", "FACULTY"), listTeams);
+router.post("/teams", authorizeRoles("ADMIN"), doubleCsrfProtection, createTeam);
+router.post("/teams/:id/members", authorizeRoles("ADMIN"), doubleCsrfProtection, addTeamMembers);
+router.delete("/teams/:id/members/:studentId", authorizeRoles("ADMIN"), doubleCsrfProtection, removeTeamMember);
 
 // Individual account creation.
-router.post(
-    "/",
-    authenticateUser,
-    authorizeRoles("ADMIN"),
-    doubleCsrfProtection,
-    createInternalUser
-);
-
-// Bulk Student import.
-router.post(
-    "/import/students",
-    authenticateUser,
-    authorizeRoles("ADMIN"),
-    doubleCsrfProtection,
-    uploadExcel.single("file"),
-    importStudents
-);
-
-// Bulk Faculty import.
-router.post(
-    "/import/faculty",
-    authenticateUser,
-    authorizeRoles("ADMIN"),
-    doubleCsrfProtection,
-    uploadExcel.single("file"),
-    importFaculty
-);
+router.post("/", authorizeRoles("ADMIN"), doubleCsrfProtection, createInternalUser);
+router.post("/import/students", authorizeRoles("ADMIN"), doubleCsrfProtection, uploadExcel.single("file"), importStudents);
+router.post("/import/faculty", authorizeRoles("ADMIN"), doubleCsrfProtection, uploadExcel.single("file"), importFaculty);
 
 export default router;
