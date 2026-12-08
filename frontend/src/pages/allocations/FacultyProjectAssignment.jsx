@@ -643,7 +643,7 @@ function FacultyProjectAssignment() {
                     {selectedTargets.length > 1 && (
                         <div className="mt-5 rounded-xl border border-blue-100 bg-[#EDF3FF] p-3 text-xs text-[#23418F]">
                             <strong>Multiple target assignment:</strong> Separate Allocation IDs (
-                            <code>AL-...</code>) and 5-stage milestone trackers will be generated for each target.
+                            <code>AL-...</code>) and milestone trackers will be generated for each target.
                         </div>
                     )}
 

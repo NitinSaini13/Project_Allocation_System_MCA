@@ -1,9 +1,11 @@
 export const MILESTONE_STAGES = [
-    { stageOrder: 1, title: "Proposal approved" },
-    { stageOrder: 2, title: "Requirements & research" },
-    { stageOrder: 3, title: "System design review" },
-    { stageOrder: 4, title: "Prototype demonstration" },
-    { stageOrder: 5, title: "Final evaluation" }
+    { stageOrder: 1, title: "Proposal approved", isMinor: false },
+    { stageOrder: 2, title: "Presentation 1", isMinor: true },
+    { stageOrder: 3, title: "MSE1 Evaluation", isMinor: false },
+    { stageOrder: 4, title: "Presentation 2", isMinor: true },
+    { stageOrder: 5, title: "MSE2 Evaluation", isMinor: false },
+    { stageOrder: 6, title: "Presentation 3", isMinor: true },
+    { stageOrder: 7, title: "ESE Evaluation", isMinor: false }
 ];
 
 export const VALID_MILESTONE_STATUSES = ["COMPLETED", "CURRENT", "UPCOMING"];
@@ -101,7 +103,7 @@ export const computeAllocationProgress = (milestones, currentStatus) => {
         };
     }
 
-    const totalStages = MILESTONE_STAGES.length;
+    const totalStages = milestones.length || MILESTONE_STAGES.length;
     const completedCount = milestones.filter((m) => m.status === "COMPLETED").length;
     const progressPercent = Math.round((completedCount / totalStages) * 100);
 

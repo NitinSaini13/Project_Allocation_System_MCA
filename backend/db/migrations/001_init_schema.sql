@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS project_allocations (
     CONSTRAINT fk_pa_faculty FOREIGN KEY (faculty_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 12. 5-Stage Allocation Milestones (Person 4 / Module 5 Core)
+-- 12. 7-Stage Allocation Milestones (Person 4 / Module 5 Core)
 CREATE TABLE IF NOT EXISTS allocation_milestones (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     allocation_id BIGINT NOT NULL,

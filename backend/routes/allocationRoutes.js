@@ -29,7 +29,7 @@ router.get(
     fetchAssignmentOptions
 );
 
-// Student active project & 5-stage milestone tracker
+// Student active project & 7-stage milestone tracker
 router.get(
     "/my-project",
     authenticateUser,
@@ -88,7 +88,7 @@ router.patch(
     reviewPendingAllocation
 );
 
-// Update one of the 5 milestone stages (1..5)
+// Update one of the 7 milestone stages (1..7)
 router.patch(
     "/:id/milestones/:stage",
     authenticateUser,
