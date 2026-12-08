@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
     X,
+    Check,
     CheckCircle2,
     Clock,
     CircleDot,
@@ -10,6 +11,7 @@ import {
     Building2
 } from "lucide-react";
 import AllocationStatusBadge from "./AllocationStatusBadge";
+import { isSmallMilestone } from "../../utils/formatLabel";
 import {
     assignAllocationFaculty,
     decidePendingAllocation,
@@ -302,11 +304,11 @@ function AllocationDetailModal({
                         </div>
                     )}
 
-                    {/* 5-Stage Milestones */}
+                    {/* Milestones */}
                     <div>
                         <div className="mb-3 flex items-center justify-between">
                             <h3 className="text-sm font-bold text-slate-900">
-                                5-Stage Milestone Progress ({allocation.progressPercent}%)
+                                Milestone Progress ({allocation.progressPercent}%)
                             </h3>
                             {canEditMilestones && (
                                 <span className="text-xs text-slate-500">
@@ -323,69 +325,108 @@ function AllocationDetailModal({
                         </div>
 
                         <div className="mt-4 space-y-2.5">
-                            {allocation.milestones?.map((m) => (
-                                <div
-                                    key={m.id || m.stageOrder}
-                                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
-                                >
-                                    <div className="flex items-center gap-3">
-                                        {m.status === "COMPLETED" ? (
-                                            <CheckCircle2 size={20} className="shrink-0 text-emerald-600" />
-                                        ) : m.status === "CURRENT" ? (
-                                            <CircleDot size={20} className="shrink-0 text-[#0A4FD8]" />
-                                        ) : (
-                                            <Clock size={20} className="shrink-0 text-slate-400" />
-                                        )}
+                            {allocation.milestones?.map((m) => {
+                                const isMinor = isSmallMilestone(m);
+                                const isCompleted = m.status === "COMPLETED";
+                                const isCurrent = m.status === "CURRENT";
+                                return (
+                                    <div
+                                        key={m.id || m.stageOrder}
+                                        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border ${
+                                            isMinor
+                                                ? "ml-4 border-slate-200/80 bg-slate-50/75 px-3.5 py-2.5"
+                                                : "border-slate-200 bg-white px-4 py-3.5 shadow-2xs"
+                                        }`}
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <div
+                                                className={`flex shrink-0 items-center justify-center rounded-full ${
+                                                    isMinor
+                                                        ? `h-7 w-7 border ${
+                                                              isCompleted
+                                                                  ? "border-emerald-600 bg-emerald-600 text-white"
+                                                                  : isCurrent
+                                                                  ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8]"
+                                                                  : "border-slate-300 bg-white text-slate-400"
+                                                          }`
+                                                        : `h-10 w-10 border-2 ${
+                                                              isCompleted
+                                                                  ? "border-emerald-600 bg-emerald-600 text-white"
+                                                                  : isCurrent
+                                                                  ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8]"
+                                                                  : "border-slate-200 bg-white text-slate-400"
+                                                          }`
+                                                }`}
+                                            >
+                                                {isCompleted ? (
+                                                    isMinor ? (
+                                                        <Check size={13} strokeWidth={2.5} />
+                                                    ) : (
+                                                        <CheckCircle2 size={19} />
+                                                    )
+                                                ) : isCurrent ? (
+                                                    <CircleDot size={isMinor ? 14 : 19} />
+                                                ) : (
+                                                    <Clock size={isMinor ? 12 : 18} />
+                                                )}
+                                            </div>
 
-                                        <div>
-                                            <p className="text-sm font-semibold text-slate-900">
-                                                {m.stageOrder}. {m.title}
-                                            </p>
-                                            <p className="text-xs text-slate-500">
-                                                Due: {m.dueDate || "TBD"}
-                                                {m.completedAt ? ` · Completed: ${m.completedAt}` : ""}
-                                            </p>
+                                            <div>
+                                                <p
+                                                    className={
+                                                        isMinor
+                                                            ? "text-xs font-semibold text-slate-700"
+                                                            : "text-sm font-bold text-slate-900"
+                                                    }
+                                                >
+                                                    {m.stageOrder}. {m.title}
+                                                </p>
+                                                <p className="text-xs text-slate-500">
+                                                    Due: {m.dueDate || "TBD"}
+                                                    {m.completedAt ? ` · Completed: ${m.completedAt}` : ""}
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                            {canEditMilestones ? (
+                                                <>
+                                                    <input
+                                                        type="date"
+                                                        defaultValue={m.dueDate || ""}
+                                                        disabled={savingKey !== null}
+                                                        onBlur={(e) => {
+                                                            const val = e.target.value || null;
+                                                            if (val !== (m.dueDate || null)) {
+                                                                handleMilestoneUpdate(m.stageOrder, m.status, val);
+                                                            }
+                                                        }}
+                                                        className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-700 outline-none focus:border-[#0A4FD8]"
+                                                    />
+                                                    <select
+                                                        value={m.status}
+                                                        disabled={savingKey !== null}
+                                                        onChange={(e) =>
+                                                            handleMilestoneUpdate(
+                                                                m.stageOrder,
+                                                                e.target.value,
+                                                                m.dueDate
+                                                            )
+                                                        }
+                                                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-[#0A4FD8]"
+                                                    >
+                                                        <option value="UPCOMING">Upcoming</option>
+                                                        <option value="CURRENT">Current</option>
+                                                        <option value="COMPLETED">Completed</option>
+                                                    </select>
+                                                </>
+                                            ) : (
+                                                <AllocationStatusBadge value={m.status} />
+                                            )}
                                         </div>
                                     </div>
-
-                                    <div className="flex items-center gap-2">
-                                        {canEditMilestones ? (
-                                            <>
-                                                <input
-                                                    type="date"
-                                                    defaultValue={m.dueDate || ""}
-                                                    disabled={savingKey !== null}
-                                                    onBlur={(e) => {
-                                                        const val = e.target.value || null;
-                                                        if (val !== (m.dueDate || null)) {
-                                                            handleMilestoneUpdate(m.stageOrder, m.status, val);
-                                                        }
-                                                    }}
-                                                    className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-700 outline-none focus:border-[#0A4FD8]"
-                                                />
-                                                <select
-                                                    value={m.status}
-                                                    disabled={savingKey !== null}
-                                                    onChange={(e) =>
-                                                        handleMilestoneUpdate(
-                                                            m.stageOrder,
-                                                            e.target.value,
-                                                            m.dueDate
-                                                        )
-                                                    }
-                                                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-[#0A4FD8]"
-                                                >
-                                                    <option value="UPCOMING">Upcoming</option>
-                                                    <option value="CURRENT">Current</option>
-                                                    <option value="COMPLETED">Completed</option>
-                                                </select>
-                                            </>
-                                        ) : (
-                                            <AllocationStatusBadge value={m.status} />
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 </div>

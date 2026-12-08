@@ -5,6 +5,7 @@ import {
     ArrowRight,
     Building2,
     Calendar,
+    Check,
     CheckCircle2,
     CircleDot,
     Clock,
@@ -19,6 +20,7 @@ import {
 import AllocationStatusBadge from "../../components/allocations/AllocationStatusBadge";
 import CircularProgress from "../../components/allocations/CircularProgress";
 import { getMyProject } from "../../services/allocationService";
+import { isSmallMilestone } from "../../utils/formatLabel";
 
 function StudentDashboard() {
     const [loading, setLoading] = useState(true);
@@ -70,7 +72,7 @@ function StudentDashboard() {
                     No Active Project Allocated Yet
                 </h1>
                 <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
-                    Once your faculty mentor assigns a project or you select an approved idea from the marketplace, your 5-stage milestone tracker will appear here.
+                    Once your faculty mentor assigns a project or you select an approved idea from the marketplace, your 7-stage milestone tracker will appear here.
                 </p>
                 <div className="mt-6 flex flex-wrap justify-center gap-3">
                     <Link
@@ -242,7 +244,7 @@ function StudentDashboard() {
                 </div>
             </div>
 
-            {/* 5-Stage Horizontal Project Timeline */}
+            {/* 7-Stage Horizontal Project Timeline */}
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -250,7 +252,7 @@ function StudentDashboard() {
                             Project Lifecycle & Milestone Tracker
                         </h3>
                         <p className="text-xs text-slate-500">
-                            5 sequential evaluation stages from proposal approval through final evaluation.
+                            Sequential evaluation milestones from proposal approval through ESE evaluation.
                         </p>
                     </div>
                     <span className="text-xs font-semibold text-[#23418F]">
@@ -259,10 +261,11 @@ function StudentDashboard() {
                     </span>
                 </div>
 
-                <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-5 md:gap-3">
+                <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-7 md:gap-2">
                     {milestones.map((m, idx) => {
                         const isCompleted = m.status === "COMPLETED";
                         const isCurrent = m.status === "CURRENT";
+                        const isMinor = isSmallMilestone(m);
                         const prevCompleted = idx > 0 && milestones[idx - 1].status === "COMPLETED";
 
                         return (
@@ -270,7 +273,7 @@ function StudentDashboard() {
                                 {/* Desktop horizontal connector */}
                                 {idx > 0 && (
                                     <div
-                                        className={`hidden md:block absolute right-1/2 top-5 h-0.5 w-full -translate-y-1/2 ${
+                                        className={`hidden md:block absolute right-1/2 top-6 h-0.5 w-full -translate-y-1/2 ${
                                             isCompleted || isCurrent || prevCompleted
                                                 ? "bg-[#0A4FD8]"
                                                 : "bg-slate-200"
@@ -278,39 +281,75 @@ function StudentDashboard() {
                                     />
                                 )}
 
-                                <div className="relative z-10 flex items-start gap-3 md:flex-col md:items-center md:text-center">
-                                    <div
-                                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 transition ${
-                                            isCompleted
-                                                ? "border-emerald-600 bg-emerald-600 text-white"
-                                                : isCurrent
-                                                ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8] ring-4 ring-blue-100"
-                                                : "border-slate-200 bg-white text-slate-400"
-                                        }`}
-                                    >
-                                        {isCompleted ? (
-                                            <CheckCircle2 size={20} />
-                                        ) : isCurrent ? (
-                                            <CircleDot size={20} />
-                                        ) : (
-                                            <Clock size={18} />
-                                        )}
+                                <div className="relative z-10 flex items-center gap-3 md:flex-col md:items-center md:text-center">
+                                    <div className="flex h-12 w-12 shrink-0 items-center justify-center">
+                                        <div
+                                            className={`flex items-center justify-center rounded-full transition ${
+                                                isMinor
+                                                    ? `h-7 w-7 border-[1.5px] ${
+                                                          isCompleted
+                                                              ? "border-emerald-600 bg-emerald-600 text-white"
+                                                              : isCurrent
+                                                              ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8] ring-2 ring-blue-100"
+                                                              : "border-slate-300 bg-white text-slate-400"
+                                                      }`
+                                                    : `h-12 w-12 border-2 shadow-xs ${
+                                                          isCompleted
+                                                              ? "border-emerald-600 bg-emerald-600 text-white"
+                                                              : isCurrent
+                                                              ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8] ring-4 ring-blue-100"
+                                                              : "border-slate-300 bg-white text-slate-500"
+                                                      }`
+                                            }`}
+                                        >
+                                            {isCompleted ? (
+                                                isMinor ? (
+                                                    <Check size={13} strokeWidth={2.5} />
+                                                ) : (
+                                                    <CheckCircle2 size={22} />
+                                                )
+                                            ) : isCurrent ? (
+                                                <CircleDot size={isMinor ? 14 : 22} />
+                                            ) : (
+                                                <Clock size={isMinor ? 12 : 20} />
+                                            )}
+                                        </div>
                                     </div>
 
-                                    <div className="md:mt-2">
-                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                                    <div className={isMinor ? "md:mt-1.5" : "md:mt-2"}>
+                                        <p
+                                            className={`font-semibold uppercase tracking-wide ${
+                                                isMinor
+                                                    ? "text-[10px] text-slate-400"
+                                                    : "text-[11px] text-slate-500"
+                                            }`}
+                                        >
                                             Stage {m.stageOrder}
                                         </p>
                                         <p
-                                            className={`mt-0.5 text-sm font-bold leading-snug ${
-                                                isCompleted || isCurrent
-                                                    ? "text-slate-900"
-                                                    : "text-slate-500"
+                                            className={`mt-0.5 leading-snug ${
+                                                isMinor
+                                                    ? `text-xs font-medium ${
+                                                          isCompleted || isCurrent
+                                                              ? "text-slate-700"
+                                                              : "text-slate-400"
+                                                      }`
+                                                    : `text-[13.5px] font-bold ${
+                                                          isCompleted || isCurrent
+                                                              ? "text-slate-900"
+                                                              : "text-slate-600"
+                                                      }`
                                             }`}
                                         >
                                             {m.title}
                                         </p>
-                                        <p className="mt-1 text-xs text-slate-500">
+                                        <p
+                                            className={`mt-1 ${
+                                                isMinor
+                                                    ? "text-[11px] text-slate-400"
+                                                    : "text-xs text-slate-500"
+                                            }`}
+                                        >
                                             {isCompleted && m.completedAt
                                                 ? `Completed ${m.completedAt}`
                                                 : m.dueDate

@@ -51,7 +51,7 @@ function ProjectDetails() {
     const [actionLoading, setActionLoading] = useState(false);
     const [toast, setToast] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
-    const [studentBlockReason, setStudentBlockReason] = useState("");
+    const [studentBlockInfo, setStudentBlockInfo] = useState({ reason: "", label: "" });
 
     const showToast = (message, type = "success") => setToast({ message, type });
 
@@ -83,13 +83,17 @@ function ProjectDetails() {
                 const alloc = allocRes?.allocation;
                 const prof = profRes?.profile;
                 if (alloc && alloc.status !== "CHANGED") {
-                    setStudentBlockReason(
-                        `Already allocated (${alloc.projectCode || alloc.allocationCode})`
-                    );
+                    setStudentBlockInfo({
+                        reason: `Already allocated (${alloc.projectCode || alloc.allocationCode})`,
+                        label: "Already Allocated",
+                    });
                 } else if (prof?.teamId && !prof?.isTeamLeader) {
-                    setStudentBlockReason("Only your team leader can select a project");
+                    setStudentBlockInfo({
+                        reason: "Only your team leader can select a project",
+                        label: "Leader Only",
+                    });
                 } else {
-                    setStudentBlockReason("");
+                    setStudentBlockInfo({ reason: "", label: "" });
                 }
             });
         }
@@ -133,7 +137,10 @@ function ProjectDetails() {
                     ? { ...prev, availability_status: isMulti ? "AVAILABLE" : "SELECTED" }
                     : prev
             );
-            setStudentBlockReason("Project selected");
+            setStudentBlockInfo({
+                reason: "Project already selected",
+                label: "Already Allocated",
+            });
             setSelectOpen(false);
         } catch (err) {
             showToast(err.response?.data?.message || err.message || "Unable to select project.", "error");
@@ -252,17 +259,17 @@ function ProjectDetails() {
                                 project.availability_status === "SELECTED")) && (
                             <button
                                 type="button"
-                                disabled={Boolean(studentBlockReason)}
-                                title={studentBlockReason || ""}
+                                disabled={Boolean(studentBlockInfo.reason)}
+                                title={studentBlockInfo.reason || ""}
                                 onClick={() => setSelectOpen(true)}
-                                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold transition ${
-                                    studentBlockReason
+                                className={`inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-4 text-[12.5px] font-semibold transition ${
+                                    studentBlockInfo.reason
                                         ? "cursor-not-allowed bg-slate-100 text-slate-400"
                                         : "bg-[#23418F] text-white hover:bg-[#1b3577]"
                                 }`}
                             >
-                                <CheckCircle2 size={15} />
-                                {studentBlockReason || "Select Project"}
+                                <CheckCircle2 size={15} className="shrink-0" />
+                                <span>{studentBlockInfo.label || "Select Project"}</span>
                             </button>
                         )}
                 </div>
