@@ -5,6 +5,10 @@ import { Readable } from "node:stream";
 import { db } from "../config/db.js";
 import { invalidateUserAuthCache } from "../middleware/authMiddleware.js";
 import { AVATAR_UPLOAD_DIR } from "../middleware/uploadMiddleware.js";
+import {
+    deleteCloudinaryImageByUrl,
+    uploadAvatarBuffer
+} from "../services/cloudinaryService.js";
 import { createUser, hashUserPassword } from "../services/userService.js";
 import { requestPasswordSetupOrReset } from "../services/passwordService.js";
 import { createBulkNotifications, createNotification } from "../services/notificationService.js";
@@ -779,6 +783,21 @@ export const getMyProfile = async (req, res) => {
 };
 
 
+/**
+ * Best-effort cleanup of a previous avatar from Cloudinary or legacy local storage.
+ */
+const cleanupPreviousAvatar = async (previousUrl) => {
+    if (!previousUrl) return;
+    if (previousUrl.startsWith("/uploads/avatars/")) {
+        const oldFilePath = path.join(AVATAR_UPLOAD_DIR, path.basename(previousUrl));
+        if (fs.existsSync(oldFilePath)) {
+            fs.unlink(oldFilePath, () => {});
+        }
+        return;
+    }
+    await deleteCloudinaryImageByUrl(previousUrl);
+};
+
 export const updateMyProfile = async (req, res) => {
     const { name, mobile, alternateEmail, avatarUrl } = req.body;
 
@@ -839,7 +858,14 @@ export const updateMyProfile = async (req, res) => {
     }
 
     try {
+        let previousUrl = "";
         if (normalizedAvatarUrl !== undefined) {
+            const [existing] = await db.execute(
+                "SELECT avatar_url FROM users WHERE id = ? LIMIT 1",
+                [req.user.id]
+            );
+            previousUrl = existing[0]?.avatar_url || "";
+
             await db.execute(
                 "UPDATE users SET name = ?, mobile = ?, alternate_email = ?, avatar_url = ? WHERE id = ?",
                 [
@@ -850,6 +876,10 @@ export const updateMyProfile = async (req, res) => {
                     req.user.id
                 ]
             );
+
+            if (previousUrl && previousUrl !== normalizedAvatarUrl) {
+                await cleanupPreviousAvatar(previousUrl);
+            }
         } else {
             await db.execute(
                 "UPDATE users SET name = ?, mobile = ?, alternate_email = ? WHERE id = ?",
@@ -873,14 +903,12 @@ export const updateMyProfile = async (req, res) => {
 };
 
 export const uploadMyAvatar = async (req, res) => {
-    if (!req.file) {
+    if (!req.file?.buffer) {
         return res.status(400).json({
             success: false,
             message: "Please select an image file from your gallery or folder."
         });
     }
-
-    const nextAvatarUrl = `/uploads/avatars/${req.file.filename}`;
 
     try {
         const [existing] = await db.execute(
@@ -889,19 +917,18 @@ export const uploadMyAvatar = async (req, res) => {
         );
         const previousUrl = existing[0]?.avatar_url || "";
 
+        const uploaded = await uploadAvatarBuffer({
+            buffer: req.file.buffer,
+            userId: req.user.id
+        });
+        const nextAvatarUrl = uploaded.url;
+
         await db.execute(
             "UPDATE users SET avatar_url = ? WHERE id = ?",
             [nextAvatarUrl, req.user.id]
         );
 
-        // Clean up previous locally uploaded avatar file if replaced
-        if (previousUrl.startsWith("/uploads/avatars/")) {
-            const oldFilePath = path.join(AVATAR_UPLOAD_DIR, path.basename(previousUrl));
-            if (oldFilePath !== req.file.path && fs.existsSync(oldFilePath)) {
-                fs.unlink(oldFilePath, () => {});
-            }
-        }
-
+        await cleanupPreviousAvatar(previousUrl);
         invalidateUserAuthCache(req.user.id);
 
         return res.status(200).json({
@@ -911,12 +938,13 @@ export const uploadMyAvatar = async (req, res) => {
         });
     } catch (error) {
         console.error("Avatar upload error:", error.message);
-        if (req.file?.path && fs.existsSync(req.file.path)) {
-            fs.unlink(req.file.path, () => {});
-        }
-        return res.status(500).json({
+        const status = Number(error.statusCode) || 500;
+        return res.status(status).json({
             success: false,
-            message: "Unable to save profile photo."
+            message:
+                status < 500 || status === 503
+                    ? error.message
+                    : "Unable to save profile photo to Cloudinary."
         });
     }
 };

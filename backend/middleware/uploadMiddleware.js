@@ -53,17 +53,7 @@ const avatarAllowedTypes = {
     ".webp": ["image/webp"]
 };
 
-const avatarStorage = multer.diskStorage({
-    destination: (_req, _file, callback) => {
-        fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
-        callback(null, AVATAR_UPLOAD_DIR);
-    },
-    filename: (req, file, callback) => {
-        const ext = path.extname(file.originalname || "").toLowerCase() || ".png";
-        const safeExt = avatarAllowedTypes[ext] ? ext : ".png";
-        callback(null, `avatar-${req.user?.id || "user"}-${Date.now()}${safeExt}`);
-    }
-});
+const avatarStorage = multer.memoryStorage();
 
 const avatarFileFilter = (_req, file, callback) => {
     const extension = path.extname(file.originalname || "").toLowerCase();
