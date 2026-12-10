@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell, CheckCheck, ChevronRight, Megaphone, Menu, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Megaphone, Menu, Trash2 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -33,7 +33,9 @@ const pageTitles = {
   "/faculty/history": "Project Allocation History",
   "/faculty/reports": "Reports",
 
+  "/student/team": "Team Formation",
   "/student/projects": "Browse Projects",
+  "/student/submit-idea": "Submit Project Idea",
   "/student/concerns": "Raise Concern",
   "/student/profile": "Profile",
 };
@@ -50,24 +52,10 @@ function formatRelativeTime(dateInput) {
   return `${days}d ago`;
 }
 
-const roleLabels = {
-  ADMIN: "Admin",
-  FACULTY: "Faculty",
-  STUDENT: "Student",
-};
-
 function Topbar({ onMenuClick, isSidebarOpen = false }) {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-
-  const initials = user?.name
-    ?.split(" ")
-    .filter(Boolean)
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   const [openNotifications, setOpenNotifications] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -186,11 +174,7 @@ function Topbar({ onMenuClick, isSidebarOpen = false }) {
           <Menu size={22} />
         </button>
 
-        <div className="flex min-w-0 items-center gap-2 text-sm sm:gap-3">
-          <span className="hidden text-slate-400 sm:inline">ProjectHub</span>
-
-          <span className="hidden text-slate-300 sm:inline">/</span>
-
+        <div className="flex min-w-0 items-center text-sm">
           <span className="truncate font-semibold text-slate-800">{currentPage}</span>
         </div>
       </div>
@@ -306,25 +290,6 @@ function Topbar({ onMenuClick, isSidebarOpen = false }) {
               </div>
             </div>
           )}
-        </div>
-        <div className="h-8 w-px bg-slate-200 sm:h-12" />
-
-        {/* User Profile */}
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E8EEFC] text-sm font-semibold text-[#23418F]">
-            {initials || "U"}
-          </div>
-
-          <div className="hidden min-w-0 sm:block">
-            <p className="max-w-[170px] truncate text-sm font-semibold text-slate-900">
-              {user?.name || "User"}
-            </p>
-            <p className="text-xs text-slate-500">
-              {roleLabels[user?.role] || user?.role}
-            </p>
-          </div>
-
-          <ChevronRight size={20} className="text-slate-700" />
         </div>
       </div>
     </header>

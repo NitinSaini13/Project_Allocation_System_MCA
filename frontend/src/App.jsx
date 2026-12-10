@@ -18,6 +18,10 @@ const StudentProfile = lazy(() => import("./pages/directory/StudentProfile"));
 const ReportsAnalytics = lazy(() => import("./pages/admin/ReportsAnalytics"));
 const SystemSettings = lazy(() => import("./pages/admin/SystemSettings"));
 const StudentConcerns = lazy(() => import("./pages/student/concerns/StudentConcerns"));
+const StudentTeamPage = lazy(() => import("./pages/student/StudentTeamPage"));
+const StudentProjectSubmissionPage = lazy(
+    () => import("./pages/student/StudentProjectSubmissionPage")
+);
 const FacultyConcerns = lazy(() => import("./pages/faculty/concerns/FacultyConcerns"));
 const StudentMarketplace = lazy(() => import("./pages/project-ideas/StudentMarketplace"));
 const ProjectManagement = lazy(() => import("./pages/project-ideas/ProjectManagement"));
@@ -93,8 +97,10 @@ function App() {
                         <Route element={<ProtectedRoute allowedRoles={["STUDENT"]} />}>
                             <Route element={<DashboardLayout />}>
                                 <Route path="/student/dashboard" element={<StudentDashboard />} />
+                                <Route path="/student/team" element={<StudentTeamPage />} />
                                 <Route path="/student/projects" element={<StudentMarketplace />} />
                                 <Route path="/student/projects/:id" element={<ProjectDetails />} />
+                                <Route path="/student/submit-idea" element={<StudentProjectSubmissionPage />} />
                                 <Route path="/student/concerns" element={<StudentConcerns />} />
                                 <Route path="/student/profile" element={<StudentProfile />} />
                             </Route>

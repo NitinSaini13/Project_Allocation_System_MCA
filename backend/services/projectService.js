@@ -129,7 +129,7 @@ const normalizeTags = (tags) => {
     return result;
 };
 
-const resolveOrCreateDomainId = async (connection, domainId, customDomain) => {
+export const resolveOrCreateDomainId = async (connection, domainId, customDomain) => {
     const cleanCustom = customDomain ? String(customDomain).trim().slice(0, 100) : "";
     if (cleanCustom && (domainId === "OTHER" || !domainId)) {
         const baseCode = cleanCustom

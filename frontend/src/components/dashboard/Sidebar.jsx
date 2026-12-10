@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -13,6 +13,7 @@ import {
   ChartNoAxesColumn,
   Mail,
   Search,
+  Lightbulb,
   LogOut,
   Settings,
   UserCheck,
@@ -23,6 +24,7 @@ import {
 
 import { useAuth } from "../../context/AuthContext";
 import kietLogo from "../../assets/logo.png";
+import { getInitials, resolveAvatarSrc } from "../../utils/avatar";
 import formatStatusLabel from "../../utils/formatLabel";
 
 const navigation = {
@@ -52,7 +54,9 @@ const navigation = {
 
   STUDENT: [
     { name: "Dashboard", path: "/student/dashboard", icon: LayoutDashboard },
+    { name: "Team Formation", path: "/student/team", icon: UsersRound },
     { name: "Browse Projects", path: "/student/projects", icon: Search },
+    { name: "Submit Project Idea", path: "/student/submit-idea", icon: Lightbulb },
     { name: "Raise Concern", path: "/student/concerns", icon: AlertTriangle },
     { name: "Profile", path: "/student/profile", icon: UserRound },
   ],
@@ -72,6 +76,7 @@ function Sidebar({
 }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -90,13 +95,9 @@ function Sidebar({
 
   const menuItems = navigation[user.role] || [];
   const roleLabel = roleLabels[user.role] || formatStatusLabel(user.role);
-
-  const initials = user.name
-    ?.split(" ")
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const avatarSrc = resolveAvatarSrc(user.avatarUrl);
+  const showAvatarImg = Boolean(avatarSrc && failedAvatarUrl !== avatarSrc);
+  const initials = getInitials(user.name, "U");
 
   const handleLogout = async () => {
     try {
@@ -125,34 +126,29 @@ function Sidebar({
           isOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
         } ${collapsed ? "w-[232px] lg:w-[76px]" : "w-[232px] max-w-[85vw]"}`}
       >
-        {/* ProjectHub Branding */}
+        {/* Branding */}
         <div
-          className={`flex h-16 shrink-0 items-center justify-between border-b border-slate-200 lg:h-[76px] ${
-            collapsed ? "px-4 lg:justify-center lg:px-2" : "px-4"
+          className={`relative flex h-16 shrink-0 items-center border-b border-slate-200 lg:h-[76px] ${
+            collapsed
+              ? "justify-start px-3 lg:justify-start lg:px-3"
+              : "justify-center px-11"
           }`}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img
-              src={kietLogo}
-              alt="KIET University"
-              className="h-10 w-10 shrink-0 object-contain lg:h-11 lg:w-11"
-            />
-
-            {!collapsed && (
-              <div className="min-w-0">
-                <h1 className="truncate text-[17px] font-bold tracking-tight text-[#23418F]">
-                  ProjectHub
-                </h1>
-                <p className="text-[11px] text-slate-500">Department Portal</p>
-              </div>
-            )}
-          </div>
+          <img
+            src={kietLogo}
+            alt="KIET University"
+            className={
+              collapsed
+                ? "h-9 w-auto max-w-[52px] shrink-0 object-contain object-left"
+                : "h-11 w-auto max-w-[144px] shrink-0 object-contain"
+            }
+          />
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Close navigation menu"
-            className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 lg:hidden"
+            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 lg:hidden"
           >
             <X size={20} />
           </button>
@@ -163,7 +159,7 @@ function Sidebar({
               onClick={onToggleCollapse}
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
-              className="hidden rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:inline-flex"
+              className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:inline-flex"
             >
               <ChevronLeft size={17} />
             </button>
@@ -185,11 +181,38 @@ function Sidebar({
         )}
 
         {/* User Information */}
-        {!collapsed && (
+        {collapsed ? (
+          <div className="hidden justify-center px-2 py-3 lg:flex">
+            <div
+              title={`${user.name} (${roleLabel})`}
+              className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-xs font-semibold text-[#23418F]"
+            >
+              {showAvatarImg ? (
+                <img
+                  src={avatarSrc}
+                  alt={user.name || "User"}
+                  onError={() => setFailedAvatarUrl(avatarSrc)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                initials
+              )}
+            </div>
+          </div>
+        ) : (
           <div className="px-3.5 py-4">
             <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-[#F7F9FE] p-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#23418F] text-sm font-semibold text-white">
-                {initials || "U"}
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-sm font-semibold text-[#23418F]">
+                {showAvatarImg ? (
+                  <img
+                    src={avatarSrc}
+                    alt={user.name || "User"}
+                    onError={() => setFailedAvatarUrl(avatarSrc)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  initials
+                )}
               </div>
 
               <div className="min-w-0">

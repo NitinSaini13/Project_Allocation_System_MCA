@@ -37,12 +37,8 @@ function ProjectDetails() {
     const [actionLoading, setActionLoading] = useState(false);
     const [toast, setToast] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
-<<<<<<< HEAD
-    const [studentBlockReason, setStudentBlockReason] = useState("");
-    const [teamSummary, setTeamSummary] = useState(null);
-=======
     const [studentBlockInfo, setStudentBlockInfo] = useState({ reason: "", label: "" });
->>>>>>> 0bcaf79cc3f995fc57438043246d16acb7002de9
+    const [teamSummary, setTeamSummary] = useState(null);
 
     const showToast = (message, type = "success") => setToast({ message, type });
 
@@ -211,12 +207,11 @@ function ProjectDetails() {
                 onApprove={() => setStatusAction("APPROVED")}
                 onReject={() => setStatusAction("REJECTED")}
                 onSelect={() => setSelectOpen(true)}
-                selectDisabled={Boolean(studentBlockReason)}
-                selectLabel={studentBlockReason || "Select Project"}
+                selectDisabled={Boolean(studentBlockInfo.reason)}
+                selectLabel={studentBlockInfo.reason ? (studentBlockInfo.label || "Unavailable") : "Select Project"}
                 actionLoading={actionLoading}
             />
 
-<<<<<<< HEAD
             <ProjectFormModal
                 open={editOpen}
                 project={project}
@@ -225,71 +220,6 @@ function ProjectDetails() {
                 onClose={() => setEditOpen(false)}
                 loading={formLoading}
             />
-=======
-                {/* Actions */}
-                <div className="flex flex-wrap items-center gap-2">
-                    {canModerate && project.approval_status === "PENDING_REVIEW" && (
-                        <>
-                            <button
-                                type="button"
-                                onClick={() => setStatusAction("APPROVED")}
-                                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-emerald-700"
-                            >
-                                <CheckCircle2 size={15} />
-                                Approve
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setStatusAction("REJECTED")}
-                                className="flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-red-700"
-                            >
-                                <XCircle size={15} />
-                                Reject
-                            </button>
-                        </>
-                    )}
-                    {canModerate &&
-                        project.approval_status === "APPROVED" &&
-                        (project.availability_status === "AVAILABLE" ||
-                            Boolean(
-                                project.allow_multiple_teams ?? project.multi_team_eligible
-                            )) && (
-                            <button
-                                type="button"
-                                onClick={() =>
-                                    navigate(`/${role.toLowerCase()}/assignments?projectId=${project.id}`)
-                                }
-                                className="flex items-center gap-1.5 rounded-lg bg-[#23418F] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-[#1b3577]"
-                            >
-                                <ClipboardList size={15} />
-                                Assign Project
-                            </button>
-                        )}
-                    {role === "STUDENT" &&
-                        project.approval_status === "APPROVED" &&
-                        (project.availability_status === "AVAILABLE" ||
-                            (Boolean(
-                                project.allow_multiple_teams ?? project.multi_team_eligible
-                            ) &&
-                                project.availability_status === "SELECTED")) && (
-                            <button
-                                type="button"
-                                disabled={Boolean(studentBlockInfo.reason)}
-                                title={studentBlockInfo.reason || ""}
-                                onClick={() => setSelectOpen(true)}
-                                className={`inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-4 text-[12.5px] font-semibold transition ${
-                                    studentBlockInfo.reason
-                                        ? "cursor-not-allowed bg-slate-100 text-slate-400"
-                                        : "bg-[#23418F] text-white hover:bg-[#1b3577]"
-                                }`}
-                            >
-                                <CheckCircle2 size={15} className="shrink-0" />
-                                <span>{studentBlockInfo.label || "Select Project"}</span>
-                            </button>
-                        )}
-                </div>
-            </div>
->>>>>>> 0bcaf79cc3f995fc57438043246d16acb7002de9
 
             <ConfirmModal
                 open={Boolean(statusAction)}

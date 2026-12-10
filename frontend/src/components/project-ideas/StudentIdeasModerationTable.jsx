@@ -261,45 +261,73 @@ export default function StudentIdeasModerationTable({ onToast }) {
                                     {viewingIdea.description}
                                 </p>
                             </div>
-                            <div>
-                                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                                    Problem Statement
-                                </h4>
-                                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                                    {viewingIdea.problemStatement}
-                                </p>
-                            </div>
-                            <div>
-                                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                                    Proposed Solution
-                                </h4>
-                                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                                    {viewingIdea.proposedSolution}
-                                </p>
-                            </div>
-                            <div>
-                                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                                    Technology Stack
-                                </h4>
-                                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                    {viewingIdea.technologyStack?.map((tech) => (
-                                        <span
-                                            key={tech}
-                                            className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
-                                        >
-                                            {tech}
-                                        </span>
-                                    ))}
+                            {(viewingIdea.categoryName || viewingIdea.sdgName || viewingIdea.domainName || viewingIdea.difficulty) && (
+                                <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs sm:grid-cols-4">
+                                    <div>
+                                        <p className="text-slate-400">Category</p>
+                                        <p className="mt-0.5 font-semibold text-slate-800">{viewingIdea.categoryName || "—"}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-slate-400">SDG</p>
+                                        <p className="mt-0.5 font-semibold text-slate-800">{viewingIdea.sdgCode || viewingIdea.sdgName || "—"}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-slate-400">Domain</p>
+                                        <p className="mt-0.5 font-semibold text-slate-800">{viewingIdea.domainName || "—"}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-slate-400">Difficulty</p>
+                                        <p className="mt-0.5 font-semibold text-slate-800">{viewingIdea.difficulty || "Intermediate"}</p>
+                                    </div>
                                 </div>
-                            </div>
-                            <div>
-                                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                                    Expected Outcome
-                                </h4>
-                                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                                    {viewingIdea.expectedOutcome}
-                                </p>
-                            </div>
+                            )}
+                            {viewingIdea.problemStatement && (
+                                <div>
+                                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                        Problem Statement
+                                    </h4>
+                                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                                        {viewingIdea.problemStatement}
+                                    </p>
+                                </div>
+                            )}
+                            {viewingIdea.proposedSolution && (
+                                <div>
+                                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                        Proposed Solution
+                                    </h4>
+                                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                                        {viewingIdea.proposedSolution}
+                                    </p>
+                                </div>
+                            )}
+                            {viewingIdea.technologyStack?.length > 0 && (
+                                <div>
+                                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                        Technology Stack
+                                    </h4>
+                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                        {viewingIdea.technologyStack.map((tech) => (
+                                            <span
+                                                key={tech}
+                                                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
+                                            >
+                                                {tech}
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {viewingIdea.expectedOutcome && (
+                                <div>
+                                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                        Expected Outcome
+                                    </h4>
+                                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                                        {viewingIdea.expectedOutcome}
+                                    </p>
+                                </div>
+                            )}
                         </div>
 
                         <div className="flex justify-between gap-2 border-t border-slate-100 px-6 py-4">

@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { db } from "../config/db.js";
 import { invalidateUserAuthCache } from "../middleware/authMiddleware.js";
 import { AVATAR_UPLOAD_DIR } from "../middleware/uploadMiddleware.js";
-import { createUser } from "../services/userService.js";
+import { createUser, hashUserPassword } from "../services/userService.js";
 import { requestPasswordSetupOrReset } from "../services/passwordService.js";
 import { createBulkNotifications, createNotification } from "../services/notificationService.js";
 
@@ -14,13 +14,14 @@ export const createInternalUser = async (req, res) => {
     let createdUser = null;
 
     try {
-        const { name, email, collegeId, role } = req.body;
+        const { name, email, collegeId, role, password } = req.body;
 
         createdUser = await createUser({
             name,
             email,
             collegeId,
             role,
+            password,
             createdBy: req.user.id
         });
 
@@ -45,6 +46,15 @@ export const createInternalUser = async (req, res) => {
                  max_supervision_limit=COALESCE(VALUES(max_supervision_limit), max_supervision_limit)`,
                 [createdUser.id, department || null, designation || null, roomNo || null, extensionNo || null, maxSupervisionLimit || null]
             );
+        }
+
+        if (createdUser.hasPassword) {
+            return res.status(201).json({
+                success: true,
+                emailDelivered: false,
+                message: "Account created and activated with the assigned password.",
+                user: createdUser
+            });
         }
 
         let emailDelivered = true;
@@ -551,6 +561,7 @@ export const updateDirectoryUser = async (req, res) => {
         mobile,
         alternateEmail,
         status,
+        password,
         batch,
         department,
         course,
@@ -572,7 +583,7 @@ export const updateDirectoryUser = async (req, res) => {
 
     try {
         const [existing] = await db.execute(
-            "SELECT id FROM users WHERE id = ? AND role = ?",
+            "SELECT id, password_hash AS passwordHash, account_status AS accountStatus FROM users WHERE id = ? AND role = ?",
             [id, role]
         );
 
@@ -587,6 +598,34 @@ export const updateDirectoryUser = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "Invalid account status."
+            });
+        }
+
+        const hasNewPassword = typeof password === "string" && password.length > 0;
+        let nextPasswordHash = null;
+        if (hasNewPassword) {
+            try {
+                nextPasswordHash = await hashUserPassword(password);
+            } catch (pwError) {
+                return res.status(400).json({
+                    success: false,
+                    message: pwError.message
+                });
+            }
+        }
+
+        const effectiveHasPassword = hasNewPassword || Boolean(existing[0].passwordHash);
+        const targetStatus =
+            hasNewPassword &&
+            existing[0].accountStatus === "PENDING_ACTIVATION" &&
+            (!status || status === "PENDING_ACTIVATION")
+                ? "ACTIVE"
+                : status || null;
+
+        if (targetStatus === "ACTIVE" && !effectiveHasPassword) {
+            return res.status(400).json({
+                success: false,
+                message: "Cannot mark account Active before a password is set. Enter an initial password or have the user set one via Forgot Password."
             });
         }
 
@@ -608,6 +647,7 @@ export const updateDirectoryUser = async (req, res) => {
             `UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email),
              college_id = COALESCE(?, college_id), mobile = COALESCE(?, mobile),
              alternate_email = COALESCE(?, alternate_email),
+             password_hash = COALESCE(?, password_hash),
              account_status = COALESCE(?, account_status),
              section = COALESCE(?, section) WHERE id = ?`,
             [
@@ -616,7 +656,8 @@ export const updateDirectoryUser = async (req, res) => {
                 collegeId?.trim() || null,
                 mobile ?? null,
                 alternateEmail ?? null,
-                status || null,
+                nextPasswordHash,
+                targetStatus,
                 role === "STUDENT" ? (section ?? null) : null,
                 id
             ]

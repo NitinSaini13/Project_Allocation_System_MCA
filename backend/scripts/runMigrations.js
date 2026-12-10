@@ -3,6 +3,11 @@ import fs from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
 import mysql from "mysql2/promise";
+import {
+    buildMilestoneSeedRows,
+    computeAllocationProgress,
+    MILESTONE_STAGES
+} from "../utils/allocationHelper.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -47,6 +52,131 @@ const runMigrations = async () => {
             }
             const migrationPath = path.resolve(__dirname, "../db/migrations/002_one_team_per_student.sql");
             await connection.query(await fs.readFile(migrationPath, "utf8"));
+        }
+
+        const [alumniExpiryCol] = await connection.query(
+            `SELECT 1 FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'alumni' AND column_name = 'invite_expires_at' LIMIT 1`,
+            [dbName]
+        );
+        if (!alumniExpiryCol.length) {
+            await connection.query(
+                `ALTER TABLE alumni ADD COLUMN invite_expires_at DATETIME NULL AFTER invite_token`
+            );
+        }
+
+        const [difficultyCol] = await connection.query(
+            `SELECT COLUMN_TYPE AS columnType
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'project_ideas' AND column_name = 'difficulty' LIMIT 1`,
+            [dbName]
+        );
+        if (difficultyCol.length && !String(difficultyCol[0].columnType || "").includes("EASY")) {
+            await connection.query(
+                `ALTER TABLE project_ideas MODIFY COLUMN difficulty ENUM('EASY', 'INTERMEDIATE', 'ADVANCED') NOT NULL DEFAULT 'INTERMEDIATE'`
+            );
+        }
+
+        const [allocFacultyCol] = await connection.query(
+            `SELECT IS_NULLABLE AS isNullable
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'project_allocations' AND column_name = 'faculty_id' LIMIT 1`,
+            [dbName]
+        );
+        const [concernFacultyCol] = await connection.query(
+            `SELECT IS_NULLABLE AS isNullable
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'student_concerns' AND column_name = 'faculty_id' LIMIT 1`,
+            [dbName]
+        );
+        if (
+            allocFacultyCol[0]?.isNullable === "NO" ||
+            concernFacultyCol[0]?.isNullable === "NO"
+        ) {
+            const nullableMigrationPath = path.resolve(
+                __dirname,
+                "../db/migrations/003_nullable_faculty.sql"
+            );
+            await connection.query(await fs.readFile(nullableMigrationPath, "utf8"));
+        }
+
+        const [legacyMilestones] = await connection.query(
+            `SELECT DISTINCT allocation_id
+             FROM allocation_milestones
+             WHERE title IN ('Requirements & research', 'System design review', 'Prototype demonstration', 'Final evaluation')`
+        );
+        if (legacyMilestones.length > 0) {
+            const allocIds = legacyMilestones.map((r) => r.allocation_id);
+            const placeholders = allocIds.map(() => "?").join(",");
+            const [allocRows] = await connection.query(
+                `SELECT id, status, assigned_date, deadline_date
+                 FROM project_allocations
+                 WHERE id IN (${placeholders})`,
+                allocIds
+            );
+            for (const alloc of allocRows) {
+                const [existing] = await connection.query(
+                    `SELECT stage_order, status, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date, DATE_FORMAT(completed_at, '%Y-%m-%d') AS completed_at
+                     FROM allocation_milestones
+                     WHERE allocation_id = ?
+                     ORDER BY stage_order ASC`,
+                    [alloc.id]
+                );
+                const seeded = buildMilestoneSeedRows({
+                    assignedDate: alloc.assigned_date,
+                    deadlineDate: alloc.deadline_date,
+                    pendingApproval: alloc.status === "PENDING_APPROVAL"
+                });
+                const stage1 = existing.find((m) => m.stage_order === 1);
+                const stage2 = existing.find((m) => m.stage_order === 2);
+                const updatedRows = seeded.map((stage) => {
+                    if (stage.stageOrder === 1 && stage1) {
+                        return {
+                            ...stage,
+                            status: stage1.status,
+                            dueDate: stage1.due_date || stage.dueDate,
+                            completedAt: stage1.completed_at || stage.completedAt
+                        };
+                    }
+                    if (stage.stageOrder === 2 && stage2) {
+                        return {
+                            ...stage,
+                            dueDate: stage2.due_date || stage.dueDate
+                        };
+                    }
+                    return stage;
+                });
+
+                await connection.query(
+                    `DELETE FROM allocation_milestones WHERE allocation_id = ?`,
+                    [alloc.id]
+                );
+                const valPlaceholders = updatedRows.map(() => "(?, ?, ?, ?, ?, ?)").join(", ");
+                const valParams = updatedRows.flatMap((m) => [
+                    alloc.id,
+                    m.stageOrder,
+                    m.title,
+                    m.dueDate,
+                    m.completedAt,
+                    m.status
+                ]);
+                await connection.query(
+                    `INSERT INTO allocation_milestones
+                        (allocation_id, stage_order, title, due_date, completed_at, status)
+                     VALUES ${valPlaceholders}`,
+                    valParams
+                );
+
+                const { progressPercent, nextStatus } = computeAllocationProgress(
+                    updatedRows.map((m) => ({ status: m.status })),
+                    alloc.status
+                );
+                await connection.query(
+                    `UPDATE project_allocations SET progress_percent = ?, status = ? WHERE id = ?`,
+                    [progressPercent, nextStatus, alloc.id]
+                );
+            }
+            console.log(`Upgraded ${allocRows.length} allocation(s) to ${MILESTONE_STAGES.length}-stage milestone schedule.`);
         }
 
         const studentTeamsMigrationPath = path.resolve(
@@ -124,6 +254,27 @@ const runMigrations = async () => {
         await addColumnIfMissing("project_ideas", "deleted_at", "deleted_at DATETIME NULL");
         await addColumnIfMissing("project_ideas", "deleted_by_user_id", "deleted_by_user_id BIGINT NULL AFTER deleted_at");
         await addColumnIfMissing("student_project_ideas", "project_id", "project_id BIGINT NULL AFTER student_id");
+        await addColumnIfMissing("student_project_ideas", "category_id", "category_id INT NULL AFTER project_id");
+        await addColumnIfMissing("student_project_ideas", "sdg_id", "sdg_id INT NULL AFTER category_id");
+        await addColumnIfMissing("student_project_ideas", "domain_id", "domain_id INT NULL AFTER sdg_id");
+        for (const colName of ["category_id", "sdg_id", "domain_id"]) {
+            const [colInfo] = await connection.query(
+                `SELECT DATA_TYPE AS dataType
+                 FROM information_schema.columns
+                 WHERE table_schema = ? AND table_name = 'student_project_ideas' AND column_name = ? LIMIT 1`,
+                [dbName, colName]
+            );
+            if (colInfo[0] && String(colInfo[0].dataType).toLowerCase() !== "int") {
+                await connection.query(
+                    `ALTER TABLE student_project_ideas MODIFY COLUMN ${colName} INT NULL`
+                );
+            }
+        }
+        await addColumnIfMissing(
+            "student_project_ideas",
+            "difficulty",
+            "difficulty ENUM('EASY', 'INTERMEDIATE', 'ADVANCED') NOT NULL DEFAULT 'INTERMEDIATE' AFTER domain_id"
+        );
 
         await addFkIfMissing(
             "project_ideas",
@@ -139,6 +290,21 @@ const runMigrations = async () => {
             "student_project_ideas",
             "fk_spi_project",
             "FOREIGN KEY (project_id) REFERENCES project_ideas(id) ON DELETE SET NULL"
+        );
+        await addFkIfMissing(
+            "student_project_ideas",
+            "fk_spi_category",
+            "FOREIGN KEY (category_id) REFERENCES lookup_tags(id) ON DELETE SET NULL"
+        );
+        await addFkIfMissing(
+            "student_project_ideas",
+            "fk_spi_sdg",
+            "FOREIGN KEY (sdg_id) REFERENCES lookup_tags(id) ON DELETE SET NULL"
+        );
+        await addFkIfMissing(
+            "student_project_ideas",
+            "fk_spi_domain",
+            "FOREIGN KEY (domain_id) REFERENCES lookup_tags(id) ON DELETE SET NULL"
         );
 
         // Backfill any pre-existing active student_project_ideas rows into project_ideas so they appear in Browse Projects

@@ -11,17 +11,10 @@ import {
     Upload,
     X,
 } from "lucide-react";
-import api from "../../services/authService";
+import { useAuth } from "../../context/AuthContext";
 import { getMyProfile, updateMyProfile, uploadMyAvatar } from "../../services/directoryService";
+import { getInitials, resolveAvatarSrc } from "../../utils/avatar";
 import formatStatusLabel from "../../utils/formatLabel";
-
-const BACKEND_ORIGIN = (api.defaults.baseURL || "http://localhost:5000/api").replace(/\/api\/?$/, "");
-
-const resolveAvatarSrc = (avatarUrl) => {
-    if (!avatarUrl) return "";
-    if (/^(https?:|blob:|data:)/i.test(avatarUrl)) return avatarUrl;
-    return `${BACKEND_ORIGIN}${avatarUrl.startsWith("/") ? "" : "/"}${avatarUrl}`;
-};
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 const ALLOWED_AVATAR_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
@@ -83,6 +76,7 @@ function InfoRow({ label, children }) {
 }
 
 export default function StudentProfile() {
+    const { updateUser } = useAuth();
     const [profile, setProfile] = useState(null);
     const [form, setForm] = useState({ name: "", mobile: "", alternateEmail: "" });
     const [editing, setEditing] = useState(false);
@@ -102,6 +96,7 @@ export default function StudentProfile() {
             const data = await getMyProfile();
             const p = data.profile;
             setProfile(p);
+            updateUser({ name: p.name, avatarUrl: p.avatarUrl || null });
             setForm({
                 name: p.name || "",
                 mobile: p.mobile || "",
@@ -113,7 +108,7 @@ export default function StudentProfile() {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [updateUser]);
 
     useEffect(() => {
         let cancelled = false;
@@ -124,6 +119,7 @@ export default function StudentProfile() {
                 if (cancelled) return;
                 const p = data.profile;
                 setProfile(p);
+                updateUser({ name: p.name, avatarUrl: p.avatarUrl || null });
                 setForm({
                     name: p.name || "",
                     mobile: p.mobile || "",
@@ -145,7 +141,7 @@ export default function StudentProfile() {
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [updateUser]);
 
     const handleSaveDetails = async (e) => {
         e.preventDefault();
@@ -287,13 +283,7 @@ export default function StudentProfile() {
         );
     }
 
-    const initials = (profile.name || "S")
-        .split(" ")
-        .filter(Boolean)
-        .map((w) => w[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase();
+    const initials = getInitials(profile.name, "S");
 
     const isActive = (profile.accountStatus || "ACTIVE") === "ACTIVE";
     const projectStatusInfo =

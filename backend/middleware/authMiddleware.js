@@ -21,6 +21,7 @@ export const primeUserAuthCache = (user) => {
                 name: user.name,
                 email: user.email,
                 role: user.role,
+                avatarUrl: user.avatarUrl ?? user.avatar_url ?? null,
                 account_status: user.account_status || "ACTIVE"
             },
             expiresAt: Date.now() + AUTH_CACHE_TTL_MS
@@ -55,7 +56,7 @@ export const authenticateUser = async (req, res, next) => {
         } else {
             // Fetch latest user details from MySQL
             const [users]=await db.execute(
-                `SELECT id,name,email,role,account_status
+                `SELECT id,name,email,role,avatar_url AS avatarUrl,account_status
                  FROM users
                  WHERE id = ?
                  LIMIT 1`,
@@ -85,7 +86,8 @@ export const authenticateUser = async (req, res, next) => {
             id:user.id,
             name:user.name,
             email:user.email,
-            role:user.role
+            role:user.role,
+            avatarUrl:user.avatarUrl ?? null
         };
 
         next();

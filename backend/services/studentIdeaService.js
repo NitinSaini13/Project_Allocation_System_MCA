@@ -1,5 +1,13 @@
 import { db } from "../config/db.js";
 import { createNotification } from "./notificationService.js";
+import { invalidateLookupTagsCache, resolveOrCreateDomainId } from "./projectService.js";
+
+const DIFFICULTIES = ["EASY", "INTERMEDIATE", "ADVANCED"];
+
+const isPositiveInt = (value) => {
+    const n = Number(value);
+    return Number.isInteger(n) && n > 0;
+};
 
 export class StudentIdeaError extends Error {
     constructor(message, statusCode = 400) {
@@ -36,25 +44,36 @@ const validateIdeaPayload = (payload = {}) => {
     const problemStatement = String(payload.problemStatement ?? payload.problem_statement ?? "").trim();
     const proposedSolution = String(payload.proposedSolution ?? payload.proposed_solution ?? "").trim();
     const expectedOutcome = String(payload.expectedOutcome ?? payload.expected_outcome ?? "").trim();
-    const techList = normalizeTechStack(payload.technologyStack ?? payload.technology_stack);
+    const categoryId = payload.category_id ?? payload.categoryId;
+    const sdgId = payload.sdg_id ?? payload.sdgId;
+    const domainId = payload.domain_id ?? payload.domainId;
+    const customDomain = String(payload.custom_domain ?? payload.customDomain ?? "").trim();
+    const difficulty = String(payload.difficulty || "INTERMEDIATE").trim().toUpperCase();
+    const techList = normalizeTechStack(
+        payload.tags ?? payload.technologyStack ?? payload.technology_stack
+    );
 
     if (title.length < 3 || title.length > 200) {
         throw new StudentIdeaError("Project Title must be between 3 and 200 characters.", 400);
     }
     if (!description || description.length < 10) {
-        throw new StudentIdeaError("Project Description must be at least 10 characters.", 400);
+        throw new StudentIdeaError("Description must be at least 10 characters.", 400);
     }
-    if (!problemStatement || problemStatement.length < 10) {
-        throw new StudentIdeaError("Problem Statement must be at least 10 characters.", 400);
+    if (!isPositiveInt(categoryId)) {
+        throw new StudentIdeaError("Please select a valid Category.", 400);
     }
-    if (!proposedSolution || proposedSolution.length < 10) {
-        throw new StudentIdeaError("Proposed Solution must be at least 10 characters.", 400);
+    if (!isPositiveInt(sdgId)) {
+        throw new StudentIdeaError("Please select a valid SDG.", 400);
     }
-    if (techList.length === 0) {
-        throw new StudentIdeaError("Please provide at least one technology in Technology Stack.", 400);
+    const isCustomDomain = domainId === "OTHER" || !domainId;
+    if (!isPositiveInt(domainId) && (!isCustomDomain || !customDomain)) {
+        throw new StudentIdeaError(
+            domainId === "OTHER" ? "Please specify a custom domain." : "Please select a valid Domain.",
+            400
+        );
     }
-    if (!expectedOutcome || expectedOutcome.length < 5) {
-        throw new StudentIdeaError("Expected Outcome is required.", 400);
+    if (!DIFFICULTIES.includes(difficulty)) {
+        throw new StudentIdeaError("Difficulty must be Easy, Intermediate, or Advanced.", 400);
     }
 
     const techString = techList.join(", ").slice(0, 500);
@@ -64,32 +83,62 @@ const validateIdeaPayload = (payload = {}) => {
         description,
         problemStatement,
         proposedSolution,
+        categoryId: Number(categoryId),
+        sdgId: Number(sdgId),
+        domainId,
+        customDomain,
+        difficulty,
         techList,
         techString,
         expectedOutcome
     };
 };
 
-const shapeIdeaRow = (row) => ({
-    id: row.id,
-    ideaCode: row.ideaCode,
-    projectId: row.projectId || null,
-    studentId: row.studentId,
-    studentName: row.studentName,
-    studentCollegeId: row.studentCollegeId,
-    studentEmail: row.studentEmail,
-    studentBatch: row.studentBatch,
-    teamName: row.teamName || null,
-    title: row.title,
-    description: row.description,
-    problemStatement: row.problemStatement,
-    proposedSolution: row.proposedSolution,
-    technologyStack: normalizeTechStack(row.technologyStack),
-    technologyStackText: row.technologyStack,
-    expectedOutcome: row.expectedOutcome,
-    submittedAt: row.createdAt,
-    updatedAt: row.updatedAt
-});
+const verifyActiveLookupTag = async (connection, id, expectedType, label) => {
+    const [rows] = await connection.execute(
+        `SELECT id FROM lookup_tags WHERE id = ? AND tag_type = ? AND is_active = TRUE LIMIT 1`,
+        [id, expectedType]
+    );
+    if (!rows.length) {
+        throw new StudentIdeaError(`Selected ${label} is invalid or inactive.`, 400);
+    }
+};
+
+const shapeIdeaRow = (row) => {
+    const tags = normalizeTechStack(row.technologyStack);
+    return {
+        id: row.id,
+        ideaCode: row.ideaCode,
+        projectId: row.projectId || null,
+        studentId: row.studentId,
+        studentName: row.studentName,
+        studentCollegeId: row.studentCollegeId,
+        studentEmail: row.studentEmail,
+        studentBatch: row.studentBatch,
+        teamName: row.teamName || null,
+        category_id: row.categoryId || null,
+        categoryId: row.categoryId || null,
+        categoryName: row.categoryName || null,
+        sdg_id: row.sdgId || null,
+        sdgId: row.sdgId || null,
+        sdgCode: row.sdgCode || null,
+        sdgName: row.sdgName || null,
+        domain_id: row.domainId || null,
+        domainId: row.domainId || null,
+        domainName: row.domainName || null,
+        difficulty: row.difficulty || "INTERMEDIATE",
+        title: row.title,
+        description: row.description,
+        problemStatement: row.problemStatement,
+        proposedSolution: row.proposedSolution,
+        tags,
+        technologyStack: tags,
+        technologyStackText: row.technologyStack,
+        expectedOutcome: row.expectedOutcome,
+        submittedAt: row.createdAt,
+        updatedAt: row.updatedAt
+    };
+};
 
 const generateIdeaCode = async (connection) => {
     const year = new Date().getFullYear();
@@ -122,6 +171,14 @@ const BASE_SELECT = `
         spi.idea_code AS ideaCode,
         spi.project_id AS projectId,
         spi.student_id AS studentId,
+        spi.category_id AS categoryId,
+        cat.label AS categoryName,
+        spi.sdg_id AS sdgId,
+        sdg.code AS sdgCode,
+        sdg.label AS sdgName,
+        spi.domain_id AS domainId,
+        dom.label AS domainName,
+        spi.difficulty,
         u.name AS studentName,
         u.college_id AS studentCollegeId,
         u.email AS studentEmail,
@@ -140,6 +197,9 @@ const BASE_SELECT = `
     LEFT JOIN student_profiles sp ON sp.user_id = u.id
     LEFT JOIN team_members tm ON tm.student_id = u.id
     LEFT JOIN teams t ON t.id = tm.team_id
+    LEFT JOIN lookup_tags cat ON cat.id = spi.category_id
+    LEFT JOIN lookup_tags sdg ON sdg.id = spi.sdg_id
+    LEFT JOIN lookup_tags dom ON dom.id = spi.domain_id
 `;
 
 export const listStudentIdeas = async ({ actorUser, search = "", batch = "" }) => {
@@ -221,24 +281,33 @@ export const createStudentIdea = async ({ studentUserId, payload }) => {
              FROM student_project_ideas
              WHERE deleted_at IS NULL
                AND LOWER(TRIM(title)) = LOWER(?)
-               AND LOWER(TRIM(problem_statement)) = LOWER(?)
+               AND LOWER(TRIM(description)) = LOWER(?)
              LIMIT 1 FOR UPDATE`,
-            [clean.title, clean.problemStatement]
+            [clean.title, clean.description]
         );
         if (exactAcrossRows.length) {
             throw new StudentIdeaError(
-                "An active submission with the same project title and problem statement already exists.",
+                "An active submission with the same project title and description already exists.",
                 409
             );
         }
+
+        await verifyActiveLookupTag(connection, clean.categoryId, "CATEGORY", "Category");
+        await verifyActiveLookupTag(connection, clean.sdgId, "SDG", "SDG");
+        const resolvedDomainId = await resolveOrCreateDomainId(
+            connection,
+            clean.domainId,
+            clean.customDomain
+        );
 
         const ideaCode = await generateIdeaCode(connection);
 
         const [projectInsert] = await connection.execute(
             `INSERT INTO project_ideas
                 (project_code, title, description, problem_statement, proposed_solution, expected_outcome,
-                 contributor_type, student_id, difficulty, approval_status, availability_status, allow_multiple_teams)
-             VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', ?, 'INTERMEDIATE', 'APPROVED', 'AVAILABLE', FALSE)`,
+                 contributor_type, student_id, category_id, sdg_id, domain_id, difficulty,
+                 approval_status, availability_status, allow_multiple_teams)
+             VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', ?, ?, ?, ?, ?, 'APPROVED', 'AVAILABLE', FALSE)`,
             [
                 ideaCode,
                 clean.title,
@@ -246,7 +315,11 @@ export const createStudentIdea = async ({ studentUserId, payload }) => {
                 clean.problemStatement,
                 clean.proposedSolution,
                 clean.expectedOutcome,
-                studentUserId
+                studentUserId,
+                clean.categoryId,
+                clean.sdgId,
+                resolvedDomainId,
+                clean.difficulty
             ]
         );
         const linkedProjectId = projectInsert.insertId;
@@ -262,12 +335,17 @@ export const createStudentIdea = async ({ studentUserId, payload }) => {
 
         const [result] = await connection.execute(
             `INSERT INTO student_project_ideas
-                (idea_code, student_id, project_id, title, description, problem_statement, proposed_solution, technology_stack, expected_outcome)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                (idea_code, student_id, project_id, category_id, sdg_id, domain_id, difficulty,
+                 title, description, problem_statement, proposed_solution, technology_stack, expected_outcome)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 ideaCode,
                 studentUserId,
                 linkedProjectId,
+                clean.categoryId,
+                clean.sdgId,
+                resolvedDomainId,
+                clean.difficulty,
                 clean.title,
                 clean.description,
                 clean.problemStatement,
@@ -278,6 +356,9 @@ export const createStudentIdea = async ({ studentUserId, payload }) => {
         );
 
         await connection.commit();
+        if (clean.domainId === "OTHER") {
+            invalidateLookupTagsCache();
+        }
         return getStudentIdeaById({
             ideaId: result.insertId,
             actorUser: { id: studentUserId, role: "STUDENT" }
@@ -328,6 +409,14 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
             );
         }
 
+        await verifyActiveLookupTag(connection, clean.categoryId, "CATEGORY", "Category");
+        await verifyActiveLookupTag(connection, clean.sdgId, "SDG", "SDG");
+        const resolvedDomainId = await resolveOrCreateDomainId(
+            connection,
+            clean.domainId,
+            clean.customDomain
+        );
+
         await connection.execute(
             `UPDATE student_project_ideas
              SET title = ?,
@@ -335,7 +424,11 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
                  problem_statement = ?,
                  proposed_solution = ?,
                  technology_stack = ?,
-                 expected_outcome = ?
+                 expected_outcome = ?,
+                 category_id = ?,
+                 sdg_id = ?,
+                 domain_id = ?,
+                 difficulty = ?
              WHERE id = ?`,
             [
                 clean.title,
@@ -344,6 +437,10 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
                 clean.proposedSolution,
                 clean.techString,
                 clean.expectedOutcome,
+                clean.categoryId,
+                clean.sdgId,
+                resolvedDomainId,
+                clean.difficulty,
                 Number(ideaId)
             ]
         );
@@ -356,7 +453,11 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
                      description = ?,
                      problem_statement = ?,
                      proposed_solution = ?,
-                     expected_outcome = ?
+                     expected_outcome = ?,
+                     category_id = ?,
+                     sdg_id = ?,
+                     domain_id = ?,
+                     difficulty = ?
                  WHERE id = ? AND deleted_at IS NULL`,
                 [
                     clean.title,
@@ -364,6 +465,10 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
                     clean.problemStatement,
                     clean.proposedSolution,
                     clean.expectedOutcome,
+                    clean.categoryId,
+                    clean.sdgId,
+                    resolvedDomainId,
+                    clean.difficulty,
                     linkedProjectId
                 ]
             );
@@ -379,6 +484,9 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
         }
 
         await connection.commit();
+        if (clean.domainId === "OTHER") {
+            invalidateLookupTagsCache();
+        }
         return getStudentIdeaById({
             ideaId: Number(ideaId),
             actorUser: { id: studentUserId, role: "STUDENT" }
