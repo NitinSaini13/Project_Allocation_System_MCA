@@ -186,7 +186,7 @@ function Sidebar({
           <div className="hidden justify-center px-2 py-3 lg:flex">
             <div
               title={`${user.name} (${roleLabel})`}
-              className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-xs font-semibold text-[#23418F]"
+              className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-sm font-semibold text-[#23418F]"
             >
               {showAvatarImg ? (
                 <img
@@ -203,7 +203,7 @@ function Sidebar({
         ) : (
           <div className="px-3.5 py-4">
             <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-[#F7F9FE] p-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-sm font-semibold text-[#23418F]">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-base font-semibold text-[#23418F]">
                 {showAvatarImg ? (
                   <img
                     src={avatarSrc}

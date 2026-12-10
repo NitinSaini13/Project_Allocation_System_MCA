@@ -35,7 +35,7 @@ export function ProfileAvatarPicker({
     return (
         <div className="relative flex flex-col items-center">
             <div
-                className={`flex h-20 w-20 items-center justify-center overflow-hidden rounded-full text-xl font-bold ${circleColor}`}
+                className={`flex h-28 w-28 items-center justify-center overflow-hidden rounded-full text-2xl font-bold ${circleColor}`}
             >
                 {profile?.avatarUrl ? (
                     <img
@@ -195,7 +195,7 @@ export function ProfilePhotoModal({
 
                 <div className="mt-5 flex flex-col items-center gap-4">
                     {/* Live Circular Preview */}
-                    <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-blue-100 bg-[#E8EEFC] text-2xl font-bold text-[#1E3A8A]">
+                    <div className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-full border-2 border-blue-100 bg-[#E8EEFC] text-3xl font-bold text-[#1E3A8A]">
                         {photoPreviewUrl ? (
                             <img
                                 src={photoPreviewUrl}
