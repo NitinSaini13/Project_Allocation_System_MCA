@@ -125,7 +125,7 @@ function StudentDashboard() {
                 if (!cancelled) {
                     setError(
                         err.response?.data?.message ||
-                            "Unable to load your student dashboard."
+                        "Unable to load your student dashboard."
                     );
                 }
             } finally {
@@ -146,7 +146,7 @@ function StudentDashboard() {
                     setNotifications(res.notifications || []);
                     setUnreadCount(Number(res.unreadCount || 0));
                 })
-                .catch(() => {});
+                .catch(() => { });
         };
 
         window.addEventListener("projecthub:notifications-updated", handleRefreshNotifs);
@@ -255,28 +255,26 @@ function StudentDashboard() {
                             tab.id === "TEAM" && pendingReceivedInvites.length > 0
                                 ? pendingReceivedInvites.length
                                 : tab.id === "NOTIFICATIONS" && unreadCount > 0
-                                  ? unreadCount
-                                  : null;
+                                    ? unreadCount
+                                    : null;
 
                         return (
                             <button
                                 key={tab.id}
                                 type="button"
                                 onClick={() => setActiveSection(tab.id)}
-                                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                                    isActive
+                                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${isActive
                                         ? "border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs"
                                         : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#1E3A8A]"
-                                }`}
+                                    }`}
                             >
                                 <span>{tab.label}</span>
                                 {badgeCount !== null && (
                                     <span
-                                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                                            isActive
+                                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive
                                                 ? "bg-white/20 text-white"
                                                 : "bg-red-50 text-red-600"
-                                        }`}
+                                            }`}
                                     >
                                         {badgeCount}
                                     </span>
@@ -440,11 +438,10 @@ function StudentDashboard() {
                             <div className="flex items-center justify-between">
                                 <span className="text-slate-600">Pending Invitations</span>
                                 <span
-                                    className={`rounded-full px-2 py-0.5 font-bold ${
-                                        pendingReceivedInvites.length > 0
+                                    className={`rounded-full px-2 py-0.5 font-bold ${pendingReceivedInvites.length > 0
                                             ? "bg-amber-50 text-amber-700"
                                             : "bg-slate-100 text-slate-600"
-                                    }`}
+                                        }`}
                                 >
                                     {pendingReceivedInvites.length}
                                 </span>
@@ -452,11 +449,10 @@ function StudentDashboard() {
                             <div className="flex items-center justify-between">
                                 <span className="text-slate-600">Idea Submission Status</span>
                                 <span
-                                    className={`rounded-full px-2 py-0.5 font-bold ${
-                                        ideas.length > 0
+                                    className={`rounded-full px-2 py-0.5 font-bold ${ideas.length > 0
                                             ? "bg-emerald-50 text-emerald-700"
                                             : "bg-slate-100 text-slate-600"
-                                    }`}
+                                        }`}
                                 >
                                     {ideas.length > 0 ? `Submitted (${ideas.length})` : "Not Submitted"}
                                 </span>
@@ -503,8 +499,8 @@ function StudentDashboard() {
                                             {isTeamMemberNonLeader
                                                 ? `You are a member of "${team.teamName}". Only your Team Leader (${team.leaderName}) can browse and select a project. Once selected, it will automatically appear here for all team members.`
                                                 : team
-                                                  ? `As Team Leader of "${team.teamName}" (${team.memberCount}/${maxTeamSize} members), selecting an approved project automatically assigns it to every accepted team member.`
-                                                  : "Form a team above or browse the approved project marketplace to select your project and unlock your 5-stage milestone tracker."}
+                                                    ? `As Team Leader of "${team.teamName}" (${team.memberCount}/${maxTeamSize} members), selecting an approved project automatically assigns it to every accepted team member.`
+                                                    : "Form a team above or browse the approved project marketplace to select your project and unlock your 5-stage milestone tracker."}
                                         </p>
                                     </div>
                                 </div>
@@ -589,6 +585,7 @@ function StudentDashboard() {
                                     </div>
                                 </div>
 
+                                {/* Right Metadata & Next Milestone Card */}
                                 <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                                     <div className="space-y-4">
                                         <div>
@@ -596,12 +593,10 @@ function StudentDashboard() {
                                                 Assigned Faculty Mentor
                                             </p>
                                             <p className="mt-1 text-base font-bold text-slate-900">
-                                                {allocation.facultyName || "No faculty assigned"}
+                                                {allocation.facultyName}
                                             </p>
                                             <p className="text-xs text-slate-500">
-                                                {allocation.facultyName
-                                                    ? allocation.facultyDesignation || "Faculty Supervisor"
-                                                    : "Awaiting department mentor assignment"}
+                                                {allocation.facultyDesignation || "Faculty Supervisor"}
                                             </p>
                                         </div>
 
@@ -638,8 +633,8 @@ function StudentDashboard() {
                                                 {nextMilestone.completedAt
                                                     ? `Completed ${nextMilestone.completedAt}`
                                                     : nextMilestone.dueDate
-                                                      ? `Due ${nextMilestone.dueDate}`
-                                                      : "Schedule pending"}
+                                                        ? `Due ${nextMilestone.dueDate}`
+                                                        : "Schedule pending"}
                                             </p>
                                         </div>
                                     )}
@@ -674,23 +669,21 @@ function StudentDashboard() {
                                             <div key={m.stageOrder} className="relative flex md:flex-col">
                                                 {idx > 0 && (
                                                     <div
-                                                        className={`hidden md:block absolute right-1/2 top-5 h-0.5 w-full -translate-y-1/2 ${
-                                                            isCompleted || isCurrent || prevCompleted
+                                                        className={`hidden md:block absolute right-1/2 top-5 h-0.5 w-full -translate-y-1/2 ${isCompleted || isCurrent || prevCompleted
                                                                 ? "bg-[#0A4FD8]"
                                                                 : "bg-slate-200"
-                                                        }`}
+                                                            }`}
                                                     />
                                                 )}
 
                                                 <div className="relative z-10 flex items-start gap-3 md:flex-col md:items-center md:text-center">
                                                     <div
-                                                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 transition ${
-                                                            isCompleted
+                                                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 transition ${isCompleted
                                                                 ? "border-emerald-600 bg-emerald-600 text-white"
                                                                 : isCurrent
-                                                                  ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8] ring-4 ring-blue-100"
-                                                                  : "border-slate-200 bg-white text-slate-400"
-                                                        }`}
+                                                                    ? "border-[#0A4FD8] bg-[#EDF3FF] text-[#0A4FD8] ring-4 ring-blue-100"
+                                                                    : "border-slate-200 bg-white text-slate-400"
+                                                            }`}
                                                     >
                                                         {isCompleted ? (
                                                             <CheckCircle2 size={20} />
@@ -706,11 +699,10 @@ function StudentDashboard() {
                                                             Stage {m.stageOrder}
                                                         </p>
                                                         <p
-                                                            className={`mt-0.5 text-sm font-bold leading-snug ${
-                                                                isCompleted || isCurrent
+                                                            className={`mt-0.5 text-sm font-bold leading-snug ${isCompleted || isCurrent
                                                                     ? "text-slate-900"
                                                                     : "text-slate-500"
-                                                            }`}
+                                                                }`}
                                                         >
                                                             {m.title}
                                                         </p>
@@ -718,8 +710,8 @@ function StudentDashboard() {
                                                             {isCompleted && m.completedAt
                                                                 ? `Completed ${m.completedAt}`
                                                                 : m.dueDate
-                                                                  ? `Due ${m.dueDate}`
-                                                                  : "Upcoming"}
+                                                                    ? `Due ${m.dueDate}`
+                                                                    : "Upcoming"}
                                                         </p>
                                                     </div>
                                                 </div>
@@ -729,8 +721,9 @@ function StudentDashboard() {
                                 </div>
                             </section>
 
-                            {/* Faculty Information + Allocation Details */}
+                            {/* Bottom Row: Faculty Information Card + Team / Allocation Details */}
                             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                                {/* Faculty Information Card */}
                                 <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                                     {allocation.facultyName ? (
                                         <div>
@@ -765,8 +758,7 @@ function StudentDashboard() {
                                                             <Mail size={14} className="text-slate-400" />
                                                             {allocation.facultyEmail}
                                                         </span>
-                                                        {(allocation.facultyRoomNo ||
-                                                            allocation.facultyExtensionNo) && (
+                                                        {(allocation.facultyRoomNo || allocation.facultyExtensionNo) && (
                                                             <span className="inline-flex items-center gap-1.5">
                                                                 <MapPin size={14} className="text-slate-400" />
                                                                 {allocation.facultyRoomNo || "Office TBD"}
@@ -912,9 +904,8 @@ function StudentDashboard() {
                                 <div
                                     key={notif.id}
                                     onClick={() => handleMarkRead(notif)}
-                                    className={`flex cursor-pointer items-start justify-between gap-3 px-6 py-3.5 transition hover:bg-slate-50 ${
-                                        !notif.is_read ? "bg-[#F7F9FE]" : "bg-white"
-                                    }`}
+                                    className={`flex cursor-pointer items-start justify-between gap-3 px-6 py-3.5 transition hover:bg-slate-50 ${!notif.is_read ? "bg-[#F7F9FE]" : "bg-white"
+                                        }`}
                                 >
                                     <div className="flex items-start gap-2.5">
                                         {!notif.is_read && (

@@ -80,4 +80,11 @@ export function formatStatusLabel(value, fallback = "Unknown") {
         .join(" ");
 }
 
+export function isSmallMilestone(milestone) {
+    return (
+        Boolean(milestone?.isMinor) ||
+        /^presentation\s+\d+$/i.test(String(milestone?.title || "").trim())
+    );
+}
+
 export default formatStatusLabel;

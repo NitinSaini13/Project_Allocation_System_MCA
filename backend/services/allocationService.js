@@ -5,6 +5,7 @@ import {
     buildMilestoneSeedRows,
     computeAllocationProgress,
     formatAllocationCode,
+    MILESTONE_STAGES,
     toSqlDate,
     VALID_ALLOCATION_STATUSES,
     VALID_ALLOCATION_TYPES,
@@ -798,13 +799,14 @@ export const decidePendingAllocation = async ({ allocationId, decision, actorUse
                  WHERE allocation_id = ? AND stage_order = 2`,
                 [allocationId]
             );
+            const initialProgress = Math.round((1 / MILESTONE_STAGES.length) * 100);
             await connection.execute(
                 `UPDATE project_allocations
                  SET status = 'IN_PROGRESS',
-                     progress_percent = 20,
+                     progress_percent = ?,
                      remarks = COALESCE(?, remarks)
                  WHERE id = ?`,
-                [remarks ? String(remarks).trim() : null, allocationId]
+                [initialProgress, remarks ? String(remarks).trim() : null, allocationId]
             );
 
             await insertNotifications(
@@ -1002,7 +1004,7 @@ export const getAllocationLedger = async (filters, actorUser) => {
 };
 
 /**
- * Fetches full details (including 5 milestones and team members) for a single allocation.
+ * Fetches full details (including milestones and team members) for a single allocation.
  */
 export const getAllocationById = async (allocationId, actorUser) => {
     const [rows] = await db.execute(
@@ -1181,7 +1183,7 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
 };
 
 /**
- * Retrieves the currently authenticated student's active project allocation & 5 milestones.
+ * Retrieves the currently authenticated student's active project allocation & milestones.
  */
 export const getStudentActiveProject = async (studentUserId) => {
     const [rows] = await db.execute(
@@ -1213,7 +1215,7 @@ export const getStudentActiveProject = async (studentUserId) => {
 };
 
 /**
- * Updates a milestone stage (1..5), auto-recalculates allocation progress & status, and notifies students.
+ * Updates a milestone stage (1..7), auto-recalculates allocation progress & status, and notifies students.
  */
 export const updateMilestoneStage = async ({
     allocationId,
@@ -1224,8 +1226,11 @@ export const updateMilestoneStage = async ({
     actorUser
 }) => {
     const stageNum = Number(stageOrder);
-    if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > 5) {
-        throw new AppError("Milestone stage must be an integer between 1 and 5.", 400);
+    if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > MILESTONE_STAGES.length) {
+        throw new AppError(
+            `Milestone stage must be an integer between 1 and ${MILESTONE_STAGES.length}.`,
+            400
+        );
     }
     if (status && !VALID_MILESTONE_STATUSES.includes(status)) {
         throw new AppError("Invalid milestone status.", 400);
@@ -1289,7 +1294,7 @@ export const updateMilestoneStage = async ({
         );
 
         // Auto-promote the next UPCOMING stage to CURRENT when completing a stage
-        if (nextStatus === "COMPLETED" && stageNum < 5) {
+        if (nextStatus === "COMPLETED" && stageNum < milestoneRows.length) {
             const nextStage = milestoneRows.find((m) => m.stage_order === stageNum + 1);
             if (nextStage && nextStage.status === "UPCOMING") {
                 await connection.execute(

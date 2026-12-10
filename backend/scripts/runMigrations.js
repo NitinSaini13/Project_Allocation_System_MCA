@@ -49,52 +49,6 @@ const runMigrations = async () => {
             await connection.query(await fs.readFile(migrationPath, "utf8"));
         }
 
-        const [alumniExpiryCol] = await connection.query(
-            `SELECT 1 FROM information_schema.columns
-             WHERE table_schema = ? AND table_name = 'alumni' AND column_name = 'invite_expires_at' LIMIT 1`,
-            [dbName]
-        );
-        if (!alumniExpiryCol.length) {
-            await connection.query(
-                `ALTER TABLE alumni ADD COLUMN invite_expires_at DATETIME NULL AFTER invite_token`
-            );
-        }
-
-        const [difficultyCol] = await connection.query(
-            `SELECT COLUMN_TYPE AS columnType
-             FROM information_schema.columns
-             WHERE table_schema = ? AND table_name = 'project_ideas' AND column_name = 'difficulty' LIMIT 1`,
-            [dbName]
-        );
-        if (difficultyCol.length && !String(difficultyCol[0].columnType || "").includes("EASY")) {
-            await connection.query(
-                `ALTER TABLE project_ideas MODIFY COLUMN difficulty ENUM('EASY', 'INTERMEDIATE', 'ADVANCED') NOT NULL DEFAULT 'INTERMEDIATE'`
-            );
-        }
-
-        const [allocFacultyCol] = await connection.query(
-            `SELECT IS_NULLABLE AS isNullable
-             FROM information_schema.columns
-             WHERE table_schema = ? AND table_name = 'project_allocations' AND column_name = 'faculty_id' LIMIT 1`,
-            [dbName]
-        );
-        const [concernFacultyCol] = await connection.query(
-            `SELECT IS_NULLABLE AS isNullable
-             FROM information_schema.columns
-             WHERE table_schema = ? AND table_name = 'student_concerns' AND column_name = 'faculty_id' LIMIT 1`,
-            [dbName]
-        );
-        if (
-            allocFacultyCol[0]?.isNullable === "NO" ||
-            concernFacultyCol[0]?.isNullable === "NO"
-        ) {
-            const nullableMigrationPath = path.resolve(
-                __dirname,
-                "../db/migrations/003_nullable_faculty.sql"
-            );
-            await connection.query(await fs.readFile(nullableMigrationPath, "utf8"));
-        }
-
         const studentTeamsMigrationPath = path.resolve(
             __dirname,
             "../db/migrations/004_student_teams_and_ideas.sql"
