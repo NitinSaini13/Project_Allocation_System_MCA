@@ -16,10 +16,10 @@ router.get("/directory/:role", authorizeRoles("ADMIN"), listDirectoryUsers);
 router.get("/export/:role", authorizeRoles("ADMIN"), exportDirectory);
 router.patch("/directory/:role/:id", authorizeRoles("ADMIN"), doubleCsrfProtection, updateDirectoryUser);
 
-// Current student profile.
-router.get("/profile/me", authorizeRoles("STUDENT"), getMyProfile);
-router.put("/profile/me", authorizeRoles("STUDENT"), doubleCsrfProtection, updateMyProfile);
-router.post("/profile/me/avatar", authorizeRoles("STUDENT"), doubleCsrfProtection, uploadAvatarSingle, uploadMyAvatar);
+// Current student & faculty profile and Cloudinary avatar uploads.
+router.get("/profile/me", authorizeRoles("STUDENT", "FACULTY"), getMyProfile);
+router.put("/profile/me", authorizeRoles("STUDENT", "FACULTY"), doubleCsrfProtection, updateMyProfile);
+router.post("/profile/me/avatar", authorizeRoles("STUDENT", "FACULTY"), doubleCsrfProtection, uploadAvatarSingle, uploadMyAvatar);
 
 // Team data is shared read-only with faculty; administrators can create teams.
 router.get("/teams", authorizeRoles("ADMIN", "FACULTY"), listTeams);

@@ -705,6 +705,72 @@ export const updateDirectoryUser = async (req, res) => {
 
 export const getMyProfile = async (req, res) => {
     try {
+        if (req.user.role === "FACULTY") {
+            const [[rows], [loadRows], [guidedRows]] = await Promise.all([
+                db.execute(
+                    `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
+                            u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl,
+                            u.role, u.account_status AS accountStatus,
+                            COALESCE(fp.department, 'MCA Department') AS department,
+                            fp.designation,
+                            fp.room_no AS roomNo,
+                            fp.extension_no AS extensionNo,
+                            COALESCE(fp.max_supervision_limit, 10) AS maxSupervisionLimit
+                     FROM users u
+                     LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+                     WHERE u.id = ? LIMIT 1`,
+                    [req.user.id]
+                ),
+                db.execute(
+                    `SELECT
+                        COUNT(CASE WHEN status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS') THEN 1 END) AS activeSupervisions,
+                        COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) AS completedSupervisions
+                     FROM project_allocations
+                     WHERE faculty_id = ?`,
+                    [req.user.id]
+                ),
+                db.execute(
+                    `SELECT COUNT(DISTINCT guided_student_id) AS guidedStudents
+                     FROM (
+                         SELECT pa.student_id AS guided_student_id
+                         FROM project_allocations pa
+                         WHERE pa.faculty_id = ?
+                           AND pa.target_type = 'STUDENT'
+                           AND pa.student_id IS NOT NULL
+                           AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+                         UNION
+                         SELECT tm.student_id AS guided_student_id
+                         FROM project_allocations pa
+                         INNER JOIN team_members tm ON tm.team_id = pa.team_id
+                         WHERE pa.faculty_id = ?
+                           AND pa.target_type = 'TEAM'
+                           AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+                     ) guided`,
+                    [req.user.id, req.user.id]
+                )
+            ]);
+
+            if (!rows.length) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Profile not found."
+                });
+            }
+
+            const profile = {
+                ...rows[0],
+                maxSupervisionLimit: Number(rows[0].maxSupervisionLimit || 10),
+                activeSupervisions: Number(loadRows[0]?.activeSupervisions || 0),
+                completedSupervisions: Number(loadRows[0]?.completedSupervisions || 0),
+                guidedStudents: Number(guidedRows[0]?.guidedStudents || 0)
+            };
+
+            return res.json({
+                success: true,
+                profile
+            });
+        }
+
         const [rows] = await db.execute(
             `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
                     u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl,

@@ -50,6 +50,7 @@ const navigation = {
     { name: "Student Concerns", path: "/faculty/concerns", icon: AlertTriangle },
     { name: "Project Allocation History", path: "/faculty/history", icon: History },
     { name: "Reports", path: "/faculty/reports", icon: ChartNoAxesColumn },
+    { name: "Profile", path: "/faculty/profile", icon: UserRound },
   ],
 
   STUDENT: [

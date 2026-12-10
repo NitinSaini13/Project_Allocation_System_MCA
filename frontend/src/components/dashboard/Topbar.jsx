@@ -32,6 +32,7 @@ const pageTitles = {
   "/faculty/concerns": "Student Concerns",
   "/faculty/history": "Project Allocation History",
   "/faculty/reports": "Reports",
+  "/faculty/profile": "Profile",
 
   "/student/team": "Team Formation",
   "/student/projects": "Browse Projects",

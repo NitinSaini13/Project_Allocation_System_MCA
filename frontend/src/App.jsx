@@ -14,6 +14,7 @@ const FacultyProjectAssignment = lazy(() => import("./pages/allocations/FacultyP
 const AllocationLedger = lazy(() => import("./pages/allocations/AllocationLedger"));
 const DirectoryManagement = lazy(() => import("./pages/directory/DirectoryManagement"));
 const TeamManagement = lazy(() => import("./pages/directory/TeamManagement"));
+const FacultyProfile = lazy(() => import("./pages/directory/FacultyProfile"));
 const StudentProfile = lazy(() => import("./pages/directory/StudentProfile"));
 const ReportsAnalytics = lazy(() => import("./pages/admin/ReportsAnalytics"));
 const SystemSettings = lazy(() => import("./pages/admin/SystemSettings"));
@@ -90,6 +91,7 @@ function App() {
                                 <Route path="/faculty/concerns" element={<FacultyConcerns />} />
                                 <Route path="/faculty/history" element={<AllocationLedger />} />
                                 <Route path="/faculty/reports" element={<ReportsAnalytics />} />
+                                <Route path="/faculty/profile" element={<FacultyProfile />} />
                             </Route>
                         </Route>
 
