@@ -4,7 +4,8 @@ import {
 } from "../services/passwordService.js";
 import bcrypt from "bcryptjs";
 import {db} from "../config/db.js";
-import {generateToken} from "../utils/generateToken.js";
+import { generateToken } from "../utils/generateToken.js";
+import { primeUserAuthCache } from "../middleware/authMiddleware.js";
 
 // Request account activation or password reset
 export const forgotPassword=async (req, res) => {
@@ -144,6 +145,7 @@ export const loginUser = async (req, res) => {
         }
 
         const token = generateToken(user);
+        primeUserAuthCache(user);
 
         // Store JWT in an HttpOnly cookie
         res.cookie("token", token, {

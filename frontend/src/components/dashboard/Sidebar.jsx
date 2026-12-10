@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -10,6 +11,7 @@ import {
   AlertTriangle,
   History,
   ChartNoAxesColumn,
+  Mail,
   Search,
   LogOut,
   Settings,
@@ -31,17 +33,10 @@ const navigation = {
     { name: "Team Management", path: "/admin/teams", icon: UsersRound },
     { name: "Alumni Management", path: "/admin/alumni", icon: UserRound },
     { name: "Project Ideas", path: "/admin/projects", icon: FolderOpen },
-    {
-      name: "Assign Project",
-      path: "/admin/assignments",
-      icon: UserCheck,
-    },
-    {
-      name: "Project Allocations",
-      path: "/admin/allocations",
-      icon: ClipboardList,
-    },
+    { name: "Assign Project", path: "/admin/assignments", icon: UserCheck },
+    { name: "Project Allocations", path: "/admin/allocations", icon: ClipboardList },
     { name: "Student Concerns", path: "/admin/concerns", icon: AlertTriangle },
+    { name: "Email Invitations", path: "/admin/invitations", icon: Mail },
     { name: "Reports", path: "/admin/reports", icon: ChartNoAxesColumn },
     { name: "System Settings", path: "/admin/settings", icon: Settings },
   ],
@@ -49,21 +44,9 @@ const navigation = {
   FACULTY: [
     { name: "Dashboard", path: "/faculty/dashboard", icon: LayoutDashboard },
     { name: "Project Ideas", path: "/faculty/projects", icon: FolderOpen },
-    {
-      name: "Project Assignment",
-      path: "/faculty/assignments",
-      icon: ClipboardList,
-    },
-    {
-      name: "Student Concerns",
-      path: "/faculty/concerns",
-      icon: AlertTriangle,
-    },
-    {
-      name: "Project Allocation History",
-      path: "/faculty/history",
-      icon: History,
-    },
+    { name: "Project Assignment", path: "/faculty/assignments", icon: ClipboardList },
+    { name: "Student Concerns", path: "/faculty/concerns", icon: AlertTriangle },
+    { name: "Project Allocation History", path: "/faculty/history", icon: History },
     { name: "Reports", path: "/faculty/reports", icon: ChartNoAxesColumn },
   ],
 
@@ -82,22 +65,31 @@ const roleLabels = {
 };
 
 function Sidebar({
-  mobileOpen = false,
-  onCloseMobile,
+  isOpen = false,
+  onClose,
   collapsed = false,
   onToggleCollapse,
 }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        onClose?.();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!user) return null;
 
   const menuItems = navigation[user.role] || [];
   const roleLabel = roleLabels[user.role] || formatStatusLabel(user.role);
-  const showRoleSubtext =
-    user.name &&
-    roleLabel &&
-    user.name.trim().toLowerCase() !== roleLabel.trim().toLowerCase();
 
   const initials = user.name
     ?.split(" ")
@@ -109,6 +101,7 @@ function Sidebar({
   const handleLogout = async () => {
     try {
       await logout();
+      onClose?.();
       navigate("/", { replace: true });
     } catch (error) {
       console.error("Logout failed:", error);
@@ -117,22 +110,24 @@ function Sidebar({
 
   return (
     <>
-      {/* Mobile Backdrop */}
-      {mobileOpen && (
+      {/* Mobile / Tablet Backdrop */}
+      {isOpen && (
         <div
-          onClick={onCloseMobile}
-          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[1px] transition-opacity lg:hidden"
+          onClick={onClose}
+          aria-hidden="true"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex h-screen flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:static lg:z-auto ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-        } ${collapsed ? "w-[260px] lg:w-[76px]" : "w-[260px]"}`}
+        aria-label="Sidebar navigation"
+        className={`fixed inset-y-0 left-0 z-50 flex h-full shrink-0 flex-col border-r border-slate-200 bg-white transition-all duration-200 ease-in-out lg:static lg:translate-x-0 lg:shadow-none ${
+          isOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+        } ${collapsed ? "w-[232px] lg:w-[76px]" : "w-[232px] max-w-[85vw]"}`}
       >
-        {/* Project Allocation System Branding */}
+        {/* ProjectHub Branding */}
         <div
-          className={`flex h-16 shrink-0 items-center justify-between border-b border-slate-200 ${
+          className={`flex h-16 shrink-0 items-center justify-between border-b border-slate-200 lg:h-[76px] ${
             collapsed ? "px-4 lg:justify-center lg:px-2" : "px-4"
           }`}
         >
@@ -140,13 +135,13 @@ function Sidebar({
             <img
               src={kietLogo}
               alt="KIET University"
-              className="h-11 w-11 shrink-0 object-contain"
+              className="h-10 w-10 shrink-0 object-contain lg:h-11 lg:w-11"
             />
 
             {!collapsed && (
               <div className="min-w-0">
-                <h1 className="text-[14px] font-bold leading-tight tracking-tight text-[#23418F]">
-                  Project Allocation System
+                <h1 className="truncate text-[17px] font-bold tracking-tight text-[#23418F]">
+                  ProjectHub
                 </h1>
                 <p className="text-[11px] text-slate-500">Department Portal</p>
               </div>
@@ -155,14 +150,14 @@ function Sidebar({
 
           <button
             type="button"
-            onClick={onCloseMobile}
+            onClick={onClose}
             aria-label="Close navigation menu"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden"
+            className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 lg:hidden"
           >
-            <X size={18} />
+            <X size={20} />
           </button>
 
-          {!collapsed && (
+          {!collapsed && onToggleCollapse && (
             <button
               type="button"
               onClick={onToggleCollapse}
@@ -175,7 +170,7 @@ function Sidebar({
           )}
         </div>
 
-        {collapsed && (
+        {collapsed && onToggleCollapse && (
           <div className="hidden justify-center border-b border-slate-100 py-2 lg:flex">
             <button
               type="button"
@@ -189,8 +184,28 @@ function Sidebar({
           </div>
         )}
 
+        {/* User Information */}
+        {!collapsed && (
+          <div className="px-3.5 py-4">
+            <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-[#F7F9FE] p-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#23418F] text-sm font-semibold text-white">
+                {initials || "U"}
+              </div>
+
+              <div className="min-w-0">
+                <h2 className="truncate text-[13px] font-semibold text-slate-900">
+                  {user.name}
+                </h2>
+                <p className="truncate text-[11px] text-slate-500">
+                  {roleLabel}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Navigation */}
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-3">
+        <nav className={`flex-1 space-y-1 overflow-y-auto px-2.5 ${collapsed ? "py-3" : ""}`}>
           {menuItems.map((item) => {
             const Icon = item.icon;
 
@@ -199,12 +214,12 @@ function Sidebar({
                 key={item.path}
                 to={item.path}
                 title={collapsed ? item.name : undefined}
-                onClick={onCloseMobile}
+                onClick={() => onClose?.()}
                 className={({ isActive }) =>
                   `relative flex items-center rounded-lg text-[13px] font-medium transition-colors ${
                     collapsed
                       ? "justify-center px-2 py-2.5"
-                      : "gap-3 px-3.5 py-2.5"
+                      : "gap-2.5 px-3 py-2.5"
                   } ${
                     isActive
                       ? "bg-[#EDF3FF] text-[#23418F]"
@@ -215,7 +230,7 @@ function Sidebar({
                 {({ isActive }) => (
                   <>
                     {isActive && (
-                      <span className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-[#23418F]" />
+                      <span className="absolute left-0 top-1/2 h-8 w-1 -translate-y-1/2 rounded-r-full bg-[#23418F]" />
                     )}
 
                     <Icon width={18} height={18} strokeWidth={1.8} className="shrink-0" />
@@ -227,48 +242,25 @@ function Sidebar({
           })}
         </nav>
 
-        {/* Minimal Footer: User beside Logout */}
-        <div
-          className={`shrink-0 border-t border-slate-200 px-3 py-3 ${
-            collapsed
-              ? "flex flex-col items-center gap-2"
-              : "flex items-center justify-between gap-2"
-          }`}
-        >
-          <div
-            className="flex min-w-0 items-center gap-2.5"
-            title={`${user.name} (${roleLabel})`}
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#23418F] text-xs font-semibold text-white">
-              {initials || "U"}
-            </div>
-
-            {!collapsed && (
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-800">
-                  {user.name}
-                </p>
-                {showRoleSubtext && (
-                  <p className="truncate text-[10px] text-slate-500">
-                    {roleLabel}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-
+        {/* Logout and Footer */}
+        <div className="border-t border-slate-200 px-3 py-4">
           <button
             type="button"
             onClick={handleLogout}
             title="Sign out"
             aria-label="Sign out"
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg text-xs font-medium text-slate-600 transition-colors hover:bg-red-50 hover:text-red-600 ${
-              collapsed ? "p-2" : "px-2.5 py-1.5"
+            className={`flex w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-red-50 hover:text-red-600 ${
+              collapsed ? "justify-center p-2.5" : "gap-3 px-4 py-2.5 text-left"
             }`}
           >
-            <LogOut size={16} />
+            <LogOut size={18} />
             {!collapsed && <span>Sign out</span>}
           </button>
+          {!collapsed && (
+            <p className="mt-2 text-center text-[11px] text-slate-400">
+              ProjectHub v1.0.0
+            </p>
+          )}
         </div>
       </aside>
     </>
