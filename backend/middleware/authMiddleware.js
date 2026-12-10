@@ -2,11 +2,30 @@
 import jwt from "jsonwebtoken";
 import { db } from "../config/db.js";
 
-const AUTH_CACHE_TTL_MS = 5000;
-const authUserCache = new Map();
+const AUTH_CACHE_TTL_MS = 15_000;
+const userAuthCache = new Map();
 
-export const invalidateAuthUserCache = (userId) => {
-    if (userId) authUserCache.delete(Number(userId));
+export const invalidateUserAuthCache = (userId) => {
+    if (userId !== undefined && userId !== null) {
+        userAuthCache.delete(Number(userId));
+    }
+};
+
+export const invalidateAuthUserCache = invalidateUserAuthCache;
+
+export const primeUserAuthCache = (user) => {
+    if (user?.id) {
+        userAuthCache.set(Number(user.id), {
+            user: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                account_status: user.account_status || "ACTIVE"
+            },
+            expiresAt: Date.now() + AUTH_CACHE_TTL_MS
+        });
+    }
 };
 
 export const authenticateUser = async (req, res, next) => {
@@ -27,11 +46,11 @@ export const authenticateUser = async (req, res, next) => {
             process.env.JWT_SECRET
         );
 
-        const now = Date.now();
-        const cached = authUserCache.get(Number(decoded.id));
-        let user;
+        const cacheKey = Number(decoded.id);
+        const cached = userAuthCache.get(cacheKey);
+        let user = null;
 
-        if (cached && cached.expiresAt > now) {
+        if (cached && cached.expiresAt > Date.now()) {
             user = cached.user;
         } else {
             // Fetch latest user details from MySQL
@@ -44,7 +63,6 @@ export const authenticateUser = async (req, res, next) => {
             );
 
             if (users.length === 0) {
-                authUserCache.delete(Number(decoded.id));
                 return res.status(401).json({
                     success:false,
                     message:"User account not found."
@@ -52,10 +70,7 @@ export const authenticateUser = async (req, res, next) => {
             }
 
             user = users[0];
-            authUserCache.set(Number(decoded.id), {
-                user,
-                expiresAt: now + AUTH_CACHE_TTL_MS
-            });
+            primeUserAuthCache(user);
         }
 
         if (user.account_status !== "ACTIVE") {

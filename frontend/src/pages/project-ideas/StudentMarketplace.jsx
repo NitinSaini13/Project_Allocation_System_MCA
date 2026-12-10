@@ -8,8 +8,10 @@ import {
 } from "../../services/projectService";
 import { getMyProject } from "../../services/allocationService";
 import { getMyProfile } from "../../services/directoryService";
+import { emitNotificationsUpdated } from "../../services/studentTeamService";
 import ProjectFilters from "../../components/project-ideas/ProjectFilters";
 import ProjectCard from "../../components/project-ideas/ProjectCard";
+import ProjectDetailsModal from "../../components/project-ideas/ProjectDetailsModal";
 import ConfirmModal from "../../components/project-ideas/ConfirmModal";
 import Pagination from "../../components/project-ideas/Pagination";
 import Toast from "../../components/project-ideas/Toast";
@@ -30,6 +32,7 @@ const EMPTY_FILTERS = {
     sdg_id: "",
     domain_id: "",
     difficulty: "",
+    contributor_type: "",
 };
 
 function StudentMarketplace() {
@@ -45,6 +48,7 @@ function StudentMarketplace() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
+    const [viewingProject, setViewingProject] = useState(null);
     const [selectTarget, setSelectTarget] = useState(null);
     const [selectLoading, setSelectLoading] = useState(false);
     const [toast, setToast] = useState(null);
@@ -134,6 +138,18 @@ function StudentMarketplace() {
             setSelectLoading(true);
             const response = await selectProjectForStudent(targetId);
             showToast(response.message || "Project selection request submitted.");
+<<<<<<< HEAD
+            emitNotificationsUpdated();
+            if (response.allocation) {
+                setMyAllocation(response.allocation);
+            }
+            setProjects((prev) =>
+                prev.map((p) =>
+                    p.id === targetId
+                        ? { ...p, availability_status: isMulti ? "AVAILABLE" : "SELECTED" }
+                        : p
+                )
+=======
             const freshAllocRes = await getMyProject().catch(() => null);
             setMyAllocation(
                 freshAllocRes?.allocation || {
@@ -141,6 +157,7 @@ function StudentMarketplace() {
                     projectCode: selectTarget.project_code,
                     projectTitle: selectTarget.title,
                 }
+>>>>>>> 0bcaf79cc3f995fc57438043246d16acb7002de9
             );
             setSelectTarget(null);
         } catch (err) {
@@ -163,8 +180,99 @@ function StudentMarketplace() {
             {/* Header */}
             <div>
                 <h1 className="text-[22px] font-bold tracking-tight text-slate-900">
-                    Project Marketplace
+                    Browse Project Ideas
                 </h1>
+<<<<<<< HEAD
+                <p className="mt-1 text-[13px] text-slate-500">
+                    Explore approved industry-oriented projects and choose one that matches your interests.
+                </p>
+            </div>
+
+            {/* Allocation / Team-Leader notice */}
+            {selectionBlockReason && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+                    <Info size={16} className="mt-0.5 shrink-0 text-amber-700" />
+                    <span>{selectionBlockReason}</span>
+                </div>
+            )}
+
+            {/* Main Container (Filters + Grid + Pagination) */}
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <ProjectFilters
+                    filters={filters}
+                    onFilterChange={handleFilterChange}
+                    lookups={lookups}
+                    compact
+                    showContributorType
+                />
+
+                {loading ? (
+                    <div className="flex items-center justify-center gap-2 py-20 text-slate-500">
+                        <Loader2 size={18} className="animate-spin" />
+                        <span className="text-[13px]">Loading projects...</span>
+                    </div>
+                ) : error ? (
+                    <div className="py-16 text-center">
+                        <FolderOpen size={28} className="mx-auto text-slate-300" />
+                        <p className="mt-2 text-[14px] font-semibold text-slate-700">{error}</p>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setLoading(true);
+                                setReloadKey((k) => k + 1);
+                            }}
+                            className="mt-3 rounded-lg border border-slate-200 px-4 py-2 text-[12.5px] font-semibold text-[#1E3A8A] transition hover:bg-slate-50"
+                        >
+                            Retry
+                        </button>
+                    </div>
+                ) : projects.length === 0 ? (
+                    <div className="py-20 text-center">
+                        <Search size={28} className="mx-auto text-slate-300" />
+                        <p className="mt-2 text-[14px] font-semibold text-slate-700">No projects available</p>
+                        <p className="mt-1 text-[12.5px] text-slate-500">
+                            No approved projects match your current filters.
+                        </p>
+                    </div>
+                ) : (
+                    <>
+                        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+                            {projects.map((project) => (
+                                <ProjectCard
+                                    key={project.id}
+                                    project={project}
+                                    basePath={basePath}
+                                    onView={setViewingProject}
+                                    onSelect={setSelectTarget}
+                                    selectionBlockReason={selectionBlockReason}
+                                    selectionBlockLabel={selectionBlockLabel}
+                                />
+                            ))}
+                        </div>
+                        {pagination?.totalPages > 1 && (
+                            <div className="border-t border-slate-100 pt-2">
+                                <Pagination pagination={pagination} onPageChange={handlePageChange} />
+                            </div>
+                        )}
+                    </>
+                )}
+            </div>
+
+            {/* Details Modal */}
+            <ProjectDetailsModal
+                open={Boolean(viewingProject)}
+                project={viewingProject}
+                role={user?.role || "STUDENT"}
+                currentUserId={user?.id}
+                onClose={() => setViewingProject(null)}
+                onSelect={(project) => {
+                    setViewingProject(null);
+                    setSelectTarget(project);
+                }}
+                selectDisabled={Boolean(selectionBlockReason)}
+                selectLabel={selectionBlockLabel || "Select Project"}
+            />
+=======
                 <p className="mt-0.5 text-[13px] text-slate-500">
                     {hasActiveAllocation
                         ? "A project has already been allocated to you."
@@ -303,14 +411,17 @@ function StudentMarketplace() {
                     )}
                 </>
             )}
+>>>>>>> 0bcaf79cc3f995fc57438043246d16acb7002de9
 
             {/* Select confirmation */}
             <ConfirmModal
                 open={Boolean(selectTarget)}
-                title="Select this project?"
+                title={myProfile?.teamId && myProfile?.isTeamLeader ? "Select project for your team?" : "Select this project?"}
                 message={
                     selectTarget
-                        ? `You are about to select "${selectTarget.title}" (${selectTarget.project_code}). Your selection request will be sent to the allocation module for processing.`
+                        ? myProfile?.teamId && myProfile?.isTeamLeader
+                            ? `You are selecting "${selectTarget.title}" (${selectTarget.project_code}) as Team Leader of "${myProfile.teamName}". All accepted team members will be assigned this project.`
+                            : `You are about to select "${selectTarget.title}" (${selectTarget.project_code}). Your selection request will be sent to the allocation module for processing.`
                         : ""
                 }
                 confirmLabel="Select Project"

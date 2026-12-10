@@ -1,8 +1,13 @@
 import ExcelJS from "exceljs";
+import fs from "fs";
+import path from "path";
 import { Readable } from "node:stream";
 import { db } from "../config/db.js";
+import { invalidateUserAuthCache } from "../middleware/authMiddleware.js";
+import { AVATAR_UPLOAD_DIR } from "../middleware/uploadMiddleware.js";
 import { createUser } from "../services/userService.js";
 import { requestPasswordSetupOrReset } from "../services/passwordService.js";
+import { createBulkNotifications, createNotification } from "../services/notificationService.js";
 
 // Existing individual account creation - preserved.
 export const createInternalUser = async (req, res) => {
@@ -635,6 +640,8 @@ export const updateDirectoryUser = async (req, res) => {
             );
         }
 
+        invalidateUserAuthCache(id);
+
         res.json({
             success: true,
             message: "Directory record updated."
@@ -655,7 +662,8 @@ export const getMyProfile = async (req, res) => {
     try {
         const [rows] = await db.execute(
             `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
-                    u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl, u.role,
+                    u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl,
+                    u.role, u.account_status AS accountStatus,
                     sp.batch, sp.department, sp.course, sp.semester,
                     sp.excel_synced_at AS excelSyncedAt,
                     f.name AS assignedFacultyName,
@@ -681,32 +689,36 @@ export const getMyProfile = async (req, res) => {
 
         const profile = rows[0];
 
-        if (profile.teamId) {
-            const [members] = await db.execute(
-                `SELECT u.id, u.name, u.college_id AS collegeId,
-                       (u.id = (SELECT leader_student_id FROM teams WHERE id = ?)) AS isLeader
-                 FROM team_members tm JOIN users u ON u.id = tm.student_id
-                 WHERE tm.team_id = ? ORDER BY u.name`,
-                [profile.teamId, profile.teamId]
-            );
+        const membersPromise = profile.teamId
+            ? db.execute(
+                  `SELECT u.id, u.name, u.college_id AS collegeId,
+                         (u.id = (SELECT leader_student_id FROM teams WHERE id = ?)) AS isLeader
+                   FROM team_members tm JOIN users u ON u.id = tm.student_id
+                   WHERE tm.team_id = ? ORDER BY u.name`,
+                  [profile.teamId, profile.teamId]
+              )
+            : Promise.resolve([[]]);
 
-            profile.teamMembers = members;
-            profile.isTeamLeader = Number(profile.leaderStudentId) === Number(req.user.id);
-        } else {
-            profile.teamMembers = [];
-        }
-
-        const [allocation] = await db.execute(
+        const allocationPromise = db.execute(
             `SELECT pa.allocation_code AS allocationCode, pa.status AS projectStatus,
                     pa.allocation_type AS allocationType, pi.title AS projectTitle,
                     pi.project_code AS projectId
              FROM project_allocations pa JOIN project_ideas pi ON pi.id = pa.project_id
              WHERE (pa.student_id = ? OR pa.team_id = ?)
-               AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS')
+               AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS','COMPLETED')
              ORDER BY pa.created_at DESC LIMIT 1`,
             [req.user.id, profile.teamId || -1]
         );
 
+        const [[members], [allocation]] = await Promise.all([
+            membersPromise,
+            allocationPromise
+        ]);
+
+        profile.teamMembers = members;
+        profile.isTeamLeader = profile.teamId
+            ? Number(profile.leaderStudentId) === Number(req.user.id)
+            : false;
         profile.project = allocation[0] || null;
         delete profile.leaderStudentId;
 
@@ -727,7 +739,7 @@ export const getMyProfile = async (req, res) => {
 
 
 export const updateMyProfile = async (req, res) => {
-    const { name, mobile, alternateEmail } = req.body;
+    const { name, mobile, alternateEmail, avatarUrl } = req.body;
 
     if (!name || !String(name).trim()) {
         return res.status(400).json({
@@ -742,6 +754,13 @@ export const updateMyProfile = async (req, res) => {
         alternateEmail == null || !String(alternateEmail).trim()
             ? null
             : String(alternateEmail).trim().toLowerCase();
+
+    const normalizedAvatarUrl =
+        avatarUrl === undefined
+            ? undefined
+            : avatarUrl == null || !String(avatarUrl).trim()
+              ? null
+              : String(avatarUrl).trim();
 
     if (String(name).trim().length > 150) {
         return res.status(400).json({
@@ -768,11 +787,36 @@ export const updateMyProfile = async (req, res) => {
         });
     }
 
+    if (
+        normalizedAvatarUrl &&
+        (!/^https?:\/\/.+/i.test(normalizedAvatarUrl) || normalizedAvatarUrl.length > 500)
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Please provide a valid http(s) image URL (max 500 characters)."
+        });
+    }
+
     try {
-        await db.execute(
-            "UPDATE users SET name = ?, mobile = ?, alternate_email = ? WHERE id = ?",
-            [String(name).trim(), normalizedMobile || null, normalizedAlternateEmail, req.user.id]
-        );
+        if (normalizedAvatarUrl !== undefined) {
+            await db.execute(
+                "UPDATE users SET name = ?, mobile = ?, alternate_email = ?, avatar_url = ? WHERE id = ?",
+                [
+                    String(name).trim(),
+                    normalizedMobile || null,
+                    normalizedAlternateEmail,
+                    normalizedAvatarUrl,
+                    req.user.id
+                ]
+            );
+        } else {
+            await db.execute(
+                "UPDATE users SET name = ?, mobile = ?, alternate_email = ? WHERE id = ?",
+                [String(name).trim(), normalizedMobile || null, normalizedAlternateEmail, req.user.id]
+            );
+        }
+
+        invalidateUserAuthCache(req.user.id);
 
         res.json({
             success: true,
@@ -783,6 +827,55 @@ export const updateMyProfile = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Unable to update profile."
+        });
+    }
+};
+
+export const uploadMyAvatar = async (req, res) => {
+    if (!req.file) {
+        return res.status(400).json({
+            success: false,
+            message: "Please select an image file from your gallery or folder."
+        });
+    }
+
+    const nextAvatarUrl = `/uploads/avatars/${req.file.filename}`;
+
+    try {
+        const [existing] = await db.execute(
+            "SELECT avatar_url FROM users WHERE id = ? LIMIT 1",
+            [req.user.id]
+        );
+        const previousUrl = existing[0]?.avatar_url || "";
+
+        await db.execute(
+            "UPDATE users SET avatar_url = ? WHERE id = ?",
+            [nextAvatarUrl, req.user.id]
+        );
+
+        // Clean up previous locally uploaded avatar file if replaced
+        if (previousUrl.startsWith("/uploads/avatars/")) {
+            const oldFilePath = path.join(AVATAR_UPLOAD_DIR, path.basename(previousUrl));
+            if (oldFilePath !== req.file.path && fs.existsSync(oldFilePath)) {
+                fs.unlink(oldFilePath, () => {});
+            }
+        }
+
+        invalidateUserAuthCache(req.user.id);
+
+        return res.status(200).json({
+            success: true,
+            message: "Profile photo updated successfully.",
+            avatarUrl: nextAvatarUrl
+        });
+    } catch (error) {
+        console.error("Avatar upload error:", error.message);
+        if (req.file?.path && fs.existsSync(req.file.path)) {
+            fs.unlink(req.file.path, () => {});
+        }
+        return res.status(500).json({
+            success: false,
+            message: "Unable to save profile photo."
         });
     }
 };
@@ -950,6 +1043,13 @@ export const createTeam = async (req, res) => {
             );
         }
 
+        await createBulkNotifications(
+            ids,
+            "Added to Project Team",
+            `You were added to team "${teamName.trim()}" (${teamCode.trim()}).`,
+            connection
+        );
+
         await connection.commit();
 
         res.status(201).json({
@@ -1006,7 +1106,7 @@ export const addTeamMembers = async (req, res) => {
         await connection.beginTransaction();
 
         const [team] = await connection.execute(
-            "SELECT id, batch FROM teams WHERE id = ? FOR UPDATE",
+            "SELECT id, team_name, team_code, batch FROM teams WHERE id = ? FOR UPDATE",
             [teamId]
         );
 
@@ -1058,6 +1158,13 @@ export const addTeamMembers = async (req, res) => {
             );
         }
 
+        await createBulkNotifications(
+            memberIds,
+            "Added to Project Team",
+            `You were added to team "${team[0].team_name}" (${team[0].team_code}).`,
+            connection
+        );
+
         await connection.commit();
 
         res.json({
@@ -1093,7 +1200,7 @@ export const removeTeamMember = async (req, res) => {
         }
 
         const [teams] = await db.execute(
-            "SELECT leader_student_id FROM teams WHERE id = ?",
+            "SELECT leader_student_id, team_name, team_code FROM teams WHERE id = ?",
             [teamId]
         );
 
@@ -1121,6 +1228,16 @@ export const removeTeamMember = async (req, res) => {
                 success: false,
                 message: "Team membership not found."
             });
+        }
+
+        try {
+            await createNotification(
+                studentId,
+                "Team Membership Changed",
+                `You were removed from team "${teams[0].team_name}" (${teams[0].team_code}).`
+            );
+        } catch (notifErr) {
+            console.error("Team removal notification failed:", notifErr.message);
         }
 
         res.json({

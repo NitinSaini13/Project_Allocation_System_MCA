@@ -2,11 +2,11 @@ import express from "express";
 import {
     createInternalUser, importStudents, importFaculty,
     listDirectoryUsers, updateDirectoryUser, getMyProfile,
-    updateMyProfile, listTeams, createTeam, addTeamMembers, removeTeamMember, updateTeamFaculty, exportDirectory
+    updateMyProfile, uploadMyAvatar, listTeams, createTeam, addTeamMembers, removeTeamMember, updateTeamFaculty, exportDirectory
 } from "../controllers/userController.js";
 import { authenticateUser, authorizeRoles } from "../middleware/authMiddleware.js";
 import { doubleCsrfProtection } from "../middleware/csrfMiddleware.js";
-import { uploadExcel } from "../middleware/uploadMiddleware.js";
+import { uploadAvatarSingle, uploadExcel } from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 router.use(authenticateUser);
@@ -19,6 +19,7 @@ router.patch("/directory/:role/:id", authorizeRoles("ADMIN"), doubleCsrfProtecti
 // Current student profile.
 router.get("/profile/me", authorizeRoles("STUDENT"), getMyProfile);
 router.put("/profile/me", authorizeRoles("STUDENT"), doubleCsrfProtection, updateMyProfile);
+router.post("/profile/me/avatar", authorizeRoles("STUDENT"), doubleCsrfProtection, uploadAvatarSingle, uploadMyAvatar);
 
 // Team data is shared read-only with faculty; administrators can create teams.
 router.get("/teams", authorizeRoles("ADMIN", "FACULTY"), listTeams);
