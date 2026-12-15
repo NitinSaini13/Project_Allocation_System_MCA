@@ -63,7 +63,7 @@ export const getAdminDashboardAnalytics = async ({ batch = "" } = {}) => {
                 SUM(CASE WHEN approval_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved,
                 SUM(CASE WHEN approval_status = 'PENDING_REVIEW' THEN 1 ELSE 0 END) AS pendingReview,
                 SUM(CASE WHEN approval_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,
-                SUM(CASE WHEN approval_status = 'APPROVED' AND availability_status = 'AVAILABLE' THEN 1 ELSE 0 END) AS available
+                SUM(CASE WHEN availability_status = 'AVAILABLE' THEN 1 ELSE 0 END) AS available
              FROM project_ideas
              WHERE deleted_at IS NULL`
         ),
@@ -342,7 +342,7 @@ export const getFacultyDashboardAnalytics = async (facultyUserId) => {
         db.execute(
             `SELECT
                 COUNT(*) AS total,
-                SUM(CASE WHEN approval_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved
+                COUNT(*) AS approved
              FROM project_ideas
              WHERE faculty_id = ? AND deleted_at IS NULL`,
             [facultyUserId]
@@ -473,7 +473,7 @@ export const exportDepartmentReportExcel = async ({ batch = "" } = {}) => {
         { metric: "Total Students (Active / Total)", value: `${analytics.kpis.students.active} / ${analytics.kpis.students.total}` },
         { metric: "Total Faculty (Active / Total)", value: `${analytics.kpis.faculty.active} / ${analytics.kpis.faculty.total}` },
         { metric: "Total Alumni", value: analytics.kpis.alumni.total },
-        { metric: "Project Ideas (Approved / Total)", value: `${analytics.kpis.projects.approved} / ${analytics.kpis.projects.total}` },
+        { metric: "Project Ideas (Available / Total)", value: `${analytics.kpis.projects.available} / ${analytics.kpis.projects.total}` },
         { metric: "Total Allocations", value: analytics.kpis.allocations.total },
         { metric: "Completed Allocations", value: analytics.kpis.allocations.completed },
         { metric: "Average Milestone Progress (%)", value: analytics.kpis.allocations.avgProgress },

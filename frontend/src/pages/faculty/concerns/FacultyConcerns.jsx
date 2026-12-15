@@ -187,7 +187,6 @@ function FacultyConcerns() {
         try {
             setLoadingProjects(true);
             const res = await getProjects({
-                approval_status: "APPROVED",
                 limit: 100,
             });
             const list = (res.data || []).filter(
@@ -743,7 +742,7 @@ function FacultyConcerns() {
                                 </label>
                                 {loadingProjects ? (
                                     <p className="text-xs text-slate-500">
-                                        Loading approved available projects...
+                                        Loading available projects...
                                     </p>
                                 ) : (
                                     <select
@@ -756,7 +755,7 @@ function FacultyConcerns() {
                                         className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0A4FD8]"
                                     >
                                         <option value="">
-                                            -- Choose an available approved project --
+                                            -- Choose an available project --
                                         </option>
                                         {availableProjects.map((project) => (
                                             <option key={project.id} value={project.id}>

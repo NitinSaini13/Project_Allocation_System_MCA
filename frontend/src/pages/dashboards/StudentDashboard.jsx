@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
     AlertTriangle,
     ArrowRight,
+    BookOpen,
     Building2,
     Calendar,
     Check,
@@ -19,11 +20,17 @@ import {
 } from "lucide-react";
 import AllocationStatusBadge from "../../components/allocations/AllocationStatusBadge";
 import CircularProgress from "../../components/allocations/CircularProgress";
+import { useAuth } from "../../context/AuthContext";
 import { getMyProject } from "../../services/allocationService";
 import { getMyTeamState } from "../../services/studentTeamService";
 import { isSmallMilestone } from "../../utils/formatLabel";
 
 function StudentDashboard() {
+    const { user } = useAuth();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [selectedCourseId, setSelectedCourseId] = useState(
+        () => searchParams.get("courseId") || ""
+    );
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
@@ -35,33 +42,43 @@ function StudentDashboard() {
     useEffect(() => {
         let cancelled = false;
 
-        const initDashboard = async () => {
-            try {
-                const [projectRes, teamRes] = await Promise.all([
-                    getMyProject(),
-                    getMyTeamState(),
-                ]);
+        Promise.all([
+            getMyProject(selectedCourseId || null),
+            getMyTeamState(selectedCourseId || null),
+        ])
+            .then(([projectRes, teamRes]) => {
                 if (cancelled) return;
                 setAllocation(projectRes.allocation || null);
                 setTeamState(teamRes || null);
                 setError("");
-            } catch (err) {
+            })
+            .catch((err) => {
                 if (!cancelled) {
                     setError(
                         err.response?.data?.message ||
                             "Unable to load your student dashboard."
                     );
                 }
-            } finally {
+            })
+            .finally(() => {
                 if (!cancelled) setLoading(false);
-            }
-        };
+            });
 
-        initDashboard();
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [selectedCourseId]);
+
+    const handleSelectCourse = (courseId) => {
+        const next = courseId ? String(courseId) : "";
+        setLoading(true);
+        setSelectedCourseId(next);
+        if (next) {
+            setSearchParams({ courseId: next }, { replace: true });
+        } else {
+            setSearchParams({}, { replace: true });
+        }
+    };
 
     if (loading) {
         return (
@@ -81,11 +98,25 @@ function StudentDashboard() {
 
     const team = teamState?.team || null;
     const teamRole = teamState?.role || null;
+    const courses = teamState?.courses || [];
+    const activeCourseId =
+        teamState?.activeCourseId ||
+        (selectedCourseId ? Number(selectedCourseId) : null) ||
+        courses[0]?.id ||
+        null;
+    const activeCourse =
+        teamState?.activeCourse ||
+        courses.find((c) => Number(c.id) === Number(activeCourseId)) ||
+        null;
+    const courseQuery = activeCourseId ? `?courseId=${activeCourseId}` : "";
     const maxTeamSize = Number(teamState?.settings?.maxTeamSize || 4);
-    const pendingReceivedInvites = (teamState?.receivedInvitations || []).filter(
-        (inv) => inv.status === "PENDING"
-    );
-    const isTeamMemberNonLeader = Boolean(team && teamRole !== "LEADER");
+    const isIndividualMode = teamState?.settings?.allocationMode === "INDIVIDUAL";
+    const pendingReceivedInvites = isIndividualMode
+        ? []
+        : (teamState?.receivedInvitations || []).filter(
+              (inv) => inv.status === "PENDING"
+          );
+    const isTeamMemberNonLeader = Boolean(!isIndividualMode && team && teamRole !== "LEADER");
 
     const milestones = allocation?.milestones || [];
     const nextMilestone =
@@ -109,9 +140,47 @@ function StudentDashboard() {
                     Student Dashboard
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
+                    {activeCourse
+                        ? `${activeCourse.courseCode} · ${activeCourse.title} — `
+                        : ""}
                     Track your allocated project, upcoming milestone deliverables, and mentor contact details.
                 </p>
             </div>
+
+            {courses.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                            <BookOpen size={14} className="text-[#1E3A8A]" />
+                            My Enrolled Courses
+                        </div>
+                        <span className="text-xs text-slate-500">
+                            Switch courses to view course-specific teams, projects, and milestones.
+                        </span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        {courses.map((course) => {
+                            const active =
+                                Number(course.id) === Number(activeCourseId);
+                            return (
+                                <button
+                                    key={course.id}
+                                    type="button"
+                                    onClick={() => handleSelectCourse(course.id)}
+                                    className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                                        active
+                                            ? "border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs"
+                                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-200 hover:bg-[#EDF3FF] hover:text-[#1E3A8A]"
+                                    }`}
+                                >
+                                    <span className="font-mono">{course.courseCode}</span>
+                                    <span>{course.title}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
 
             {/* Compact Pending Invitation Alert */}
             {pendingReceivedInvites.length > 0 && (
@@ -130,7 +199,7 @@ function StudentDashboard() {
                         </p>
                     </div>
                     <Link
-                        to="/student/team"
+                        to={`/student/team${courseQuery}`}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#172f73]"
                     >
                         Review Invitations
@@ -155,8 +224,8 @@ function StudentDashboard() {
                                     {isTeamMemberNonLeader
                                         ? `You are a member of "${team.teamName}". Only your Team Leader (${team.leaderName}) can browse and select a project. Once selected, it will automatically appear here for all team members.`
                                         : team
-                                            ? `As Team Leader of "${team.teamName}" (${team.memberCount}/${maxTeamSize} members), selecting an approved project automatically assigns it to every accepted team member.`
-                                            : "Form a team in Team Formation or browse the approved project marketplace to select your project and unlock your 7-stage milestone tracker."}
+                                            ? `As Team Leader of "${team.teamName}" (${team.memberCount}/${maxTeamSize} members), selecting a project automatically assigns it to every accepted team member.`
+                                            : "Form a team in Team Formation or browse the project directory to select your project and unlock your 7-stage milestone tracker."}
                                 </p>
                             </div>
                         </div>
@@ -164,7 +233,7 @@ function StudentDashboard() {
                         <div className="flex shrink-0 flex-wrap gap-2.5">
                             {isTeamMemberNonLeader ? (
                                 <Link
-                                    to="/student/team"
+                                    to={`/student/team${courseQuery}`}
                                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-200"
                                 >
                                     View Team Details
@@ -172,10 +241,10 @@ function StudentDashboard() {
                                 </Link>
                             ) : (
                                 <Link
-                                    to="/student/projects"
+                                    to={`/student/projects${courseQuery}`}
                                     className="inline-flex items-center gap-2 rounded-xl bg-[#0A4FD8] px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:brightness-110"
                                 >
-                                    Browse Approved Projects
+                                    Browse Projects
                                     <ArrowRight size={15} />
                                 </Link>
                             )}
@@ -190,6 +259,11 @@ function StudentDashboard() {
                             <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-2">
+                                        {allocation.courseCode && (
+                                            <span className="rounded-md bg-white/20 px-2.5 py-1 font-mono text-xs font-bold tracking-wide text-white">
+                                                {allocation.courseCode}
+                                            </span>
+                                        )}
                                         <span className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-bold tracking-wide text-white">
                                             {allocation.projectCode}
                                         </span>
@@ -415,6 +489,36 @@ function StudentDashboard() {
                                                             ? `Due ${m.dueDate}`
                                                             : "Upcoming"}
                                                 </p>
+                                                {(() => {
+                                                    const myScore = Array.isArray(m.memberScores)
+                                                        ? m.memberScores.find(
+                                                              (ms) => Number(ms.studentId) === Number(user?.id)
+                                                          )
+                                                        : null;
+                                                    const marks = myScore?.marksObtained ?? m.marksObtained;
+                                                    const maxMarks = myScore?.maxMarks ?? m.maxMarks;
+                                                    const grade = myScore?.grade ?? m.grade;
+                                                    const hasMarks = marks !== null && marks !== undefined && marks !== "";
+                                                    const hasGrade = Boolean(grade);
+
+                                                    if (!hasMarks && !hasGrade) return null;
+
+                                                    return (
+                                                        <div className="mt-1.5 flex flex-wrap justify-center gap-1">
+                                                            {hasMarks && (
+                                                                <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1E3A8A]">
+                                                                    {marks}
+                                                                    {maxMarks ? `/${maxMarks}` : " pts"}
+                                                                </span>
+                                                            )}
+                                                            {hasGrade && (
+                                                                <span className="inline-flex items-center rounded-md border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
+                                                                    Grade {grade}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                             </div>
                                         </div>
                                     </div>

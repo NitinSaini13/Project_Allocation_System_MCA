@@ -40,7 +40,10 @@ const runMigrations = async () => {
 
         const [membershipIndex] = await connection.query(
             `SELECT 1 FROM information_schema.statistics
-             WHERE table_schema = ? AND table_name = 'team_members' AND index_name = 'uq_team_members_student' LIMIT 1`,
+             WHERE table_schema = ?
+               AND table_name = 'team_members'
+               AND index_name IN ('uq_team_members_student', 'uq_tm_student_course')
+             LIMIT 1`,
             [dbName]
         );
         if (!membershipIndex.length) {
@@ -354,6 +357,174 @@ const runMigrations = async () => {
                 [linkedProjectId, idea.id]
             );
         }
+
+        // All submitted project ideas are saved directly to the directory without approval gating
+        const [approvalDefault] = await connection.query(
+            `SELECT COLUMN_DEFAULT AS colDefault
+             FROM information_schema.columns
+             WHERE table_schema = ? AND table_name = 'project_ideas' AND column_name = 'approval_status' LIMIT 1`,
+            [dbName]
+        );
+        if (approvalDefault[0]?.colDefault !== "APPROVED") {
+            await connection.query(
+                `ALTER TABLE project_ideas MODIFY COLUMN approval_status ENUM('PENDING_REVIEW', 'APPROVED', 'REJECTED') NOT NULL DEFAULT 'APPROVED'`
+            );
+        }
+        await connection.query(
+            `UPDATE project_ideas SET approval_status = 'APPROVED' WHERE approval_status = 'PENDING_REVIEW'`
+        );
+
+        const sectionsRulesPath = path.resolve(
+            __dirname,
+            "../db/migrations/006_sections_rules_grading.sql"
+        );
+        await connection.query(await fs.readFile(sectionsRulesPath, "utf8"));
+
+        await addColumnIfMissing(
+            "system_settings",
+            "allocation_mode",
+            "allocation_mode ENUM('TEAM', 'INDIVIDUAL') NOT NULL DEFAULT 'TEAM' AFTER max_team_size"
+        );
+        await addColumnIfMissing(
+            "faculty_profiles",
+            "evaluation_mode",
+            "evaluation_mode ENUM('MARKS', 'GRADES') NOT NULL DEFAULT 'MARKS' AFTER max_supervision_limit"
+        );
+        await addColumnIfMissing(
+            "faculty_profiles",
+            "default_max_marks",
+            "default_max_marks DECIMAL(6,2) NOT NULL DEFAULT 100.00 AFTER evaluation_mode"
+        );
+        await addColumnIfMissing(
+            "teams",
+            "max_members_override",
+            "max_members_override TINYINT NULL AFTER assigned_faculty_id"
+        );
+        await addColumnIfMissing(
+            "allocation_milestones",
+            "marks_obtained",
+            "marks_obtained DECIMAL(6,2) NULL AFTER status"
+        );
+        await addColumnIfMissing(
+            "allocation_milestones",
+            "max_marks",
+            "max_marks DECIMAL(6,2) NULL AFTER marks_obtained"
+        );
+        await addColumnIfMissing(
+            "allocation_milestones",
+            "grade",
+            "grade VARCHAR(16) NULL AFTER max_marks"
+        );
+        await addColumnIfMissing(
+            "allocation_milestones",
+            "evaluation_remarks",
+            "evaluation_remarks VARCHAR(500) NULL AFTER grade"
+        );
+        await addColumnIfMissing(
+            "allocation_milestones",
+            "evaluated_by",
+            "evaluated_by BIGINT NULL AFTER evaluation_remarks"
+        );
+        await addColumnIfMissing(
+            "allocation_milestones",
+            "evaluated_at",
+            "evaluated_at DATETIME NULL AFTER evaluated_by"
+        );
+        await addFkIfMissing(
+            "allocation_milestones",
+            "fk_am_evaluated_by",
+            "FOREIGN KEY (evaluated_by) REFERENCES users(id) ON DELETE SET NULL"
+        );
+
+        const coursesMigrationPath = path.resolve(
+            __dirname,
+            "../db/migrations/007_sections_courses_multi_team.sql"
+        );
+        await connection.query(await fs.readFile(coursesMigrationPath, "utf8"));
+
+        await addColumnIfMissing(
+            "teams",
+            "course_id",
+            "course_id BIGINT NULL AFTER batch"
+        );
+        await addFkIfMissing(
+            "teams",
+            "fk_teams_course",
+            "FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE SET NULL"
+        );
+
+        await addColumnIfMissing(
+            "project_allocations",
+            "course_id",
+            "course_id BIGINT NULL AFTER project_id"
+        );
+        await addFkIfMissing(
+            "project_allocations",
+            "fk_pa_course",
+            "FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE SET NULL"
+        );
+
+        const [paCourseIdx] = await connection.query(
+            `SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = ? AND table_name = 'project_allocations' AND index_name = 'idx_pa_course' LIMIT 1`,
+            [dbName]
+        );
+        if (!paCourseIdx.length) {
+            await connection.query(
+                `ALTER TABLE project_allocations ADD INDEX idx_pa_course (course_id, status)`
+            );
+        }
+
+        await addColumnIfMissing(
+            "team_members",
+            "course_scope_id",
+            "course_scope_id BIGINT NOT NULL DEFAULT 0 AFTER student_id"
+        );
+        await connection.query(
+            `UPDATE team_members tm
+             INNER JOIN teams t ON t.id = tm.team_id
+             SET tm.course_scope_id = COALESCE(t.course_id, 0)
+             WHERE tm.course_scope_id <> COALESCE(t.course_id, 0)`
+        );
+
+        const [tmStudentIdx] = await connection.query(
+            `SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = ? AND table_name = 'team_members' AND index_name = 'idx_tm_student' LIMIT 1`,
+            [dbName]
+        );
+        if (!tmStudentIdx.length) {
+            await connection.query(
+                `ALTER TABLE team_members ADD INDEX idx_tm_student (student_id)`
+            );
+        }
+
+        const [oldTeamUnique] = await connection.query(
+            `SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = ? AND table_name = 'team_members' AND index_name = 'uq_team_members_student' LIMIT 1`,
+            [dbName]
+        );
+        if (oldTeamUnique.length) {
+            await connection.query(
+                `ALTER TABLE team_members DROP INDEX uq_team_members_student`
+            );
+        }
+
+        const [newTeamUnique] = await connection.query(
+            `SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = ? AND table_name = 'team_members' AND index_name = 'uq_tm_student_course' LIMIT 1`,
+            [dbName]
+        );
+        if (!newTeamUnique.length) {
+            await connection.query(
+                `ALTER TABLE team_members ADD UNIQUE KEY uq_tm_student_course (student_id, course_scope_id)`
+            );
+        }
+
+        const logsMigrationPath = path.resolve(
+            __dirname,
+            "../db/migrations/008_activity_logs.sql"
+        );
+        await connection.query(await fs.readFile(logsMigrationPath, "utf8"));
 
         const [tables] = await connection.query("SHOW TABLES");
         const tableNames = tables.map((row) => Object.values(row)[0]);

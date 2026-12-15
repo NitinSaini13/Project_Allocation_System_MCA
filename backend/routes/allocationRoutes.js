@@ -3,6 +3,9 @@ import express from "express";
 import {
     assignAllocationFaculty,
     assignProjectByFaculty,
+    bulkManageAllocationsAction,
+    bulkUpdateMilestones,
+    deleteAllocation,
     exportAllocations,
     fetchAllocationDetail,
     fetchAssignmentOptions,
@@ -79,6 +82,15 @@ router.post(
     selectProjectByStudent
 );
 
+// Bulk approve or delete multiple allocations
+router.post(
+    "/bulk-action",
+    authenticateUser,
+    authorizeRoles("FACULTY", "ADMIN"),
+    doubleCsrfProtection,
+    bulkManageAllocationsAction
+);
+
 // Approve or reject pending student self-selection
 router.patch(
     "/:id/decision",
@@ -86,6 +98,24 @@ router.patch(
     authorizeRoles("FACULTY", "ADMIN"),
     doubleCsrfProtection,
     reviewPendingAllocation
+);
+
+// Delete an allocation record (Faculty/Admin)
+router.delete(
+    "/:id",
+    authenticateUser,
+    authorizeRoles("FACULTY", "ADMIN"),
+    doubleCsrfProtection,
+    deleteAllocation
+);
+
+// Bulk update milestone stages + full-team marks/grades
+router.patch(
+    "/:id/milestones",
+    authenticateUser,
+    authorizeRoles("FACULTY", "ADMIN"),
+    doubleCsrfProtection,
+    bulkUpdateMilestones
 );
 
 // Update one of the 7 milestone stages (1..7)
@@ -101,7 +131,7 @@ router.patch(
 router.patch(
     "/:id/faculty",
     authenticateUser,
-    authorizeRoles("ADMIN"),
+    authorizeRoles("ADMIN", "FACULTY"),
     doubleCsrfProtection,
     assignAllocationFaculty
 );

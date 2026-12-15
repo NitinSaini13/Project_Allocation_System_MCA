@@ -37,6 +37,7 @@ function AllocationLedger() {
         reassigned: 0
     });
     const [batches, setBatches] = useState([]);
+    const [courses, setCourses] = useState([]);
     const [allocations, setAllocations] = useState([]);
     const [pagination, setPagination] = useState({
         page: 1,
@@ -47,6 +48,7 @@ function AllocationLedger() {
 
     const [search, setSearch] = useState("");
     const [batch, setBatch] = useState("");
+    const [courseId, setCourseId] = useState("");
     const [allocationType, setAllocationType] = useState("");
     const [status, setStatus] = useState("");
     const [page, setPage] = useState(1);
@@ -63,11 +65,13 @@ function AllocationLedger() {
                 limit: 10,
                 search: search || undefined,
                 batch: batch || undefined,
+                courseId: courseId || undefined,
                 allocationType: allocationType || undefined,
                 status: status || undefined
             });
             setSummary(data.summary || {});
             setBatches(data.batches || []);
+            setCourses(data.courses || []);
             setAllocations(data.allocations || []);
             setPagination(data.pagination || { page: 1, limit: 10, total: 0, totalPages: 1 });
         } catch (err) {
@@ -75,7 +79,7 @@ function AllocationLedger() {
         } finally {
             setLoading(false);
         }
-    }, [page, search, batch, allocationType, status]);
+    }, [page, search, batch, courseId, allocationType, status]);
 
     useEffect(() => {
         const timer = setTimeout(fetchLedger, 200);
@@ -85,6 +89,7 @@ function AllocationLedger() {
     const handleResetFilters = () => {
         setSearch("");
         setBatch("");
+        setCourseId("");
         setAllocationType("");
         setStatus("");
         setPage(1);
@@ -108,6 +113,7 @@ function AllocationLedger() {
             await exportAllocationsExcel({
                 search: search || undefined,
                 batch: batch || undefined,
+                courseId: courseId || undefined,
                 allocationType: allocationType || undefined,
                 status: status || undefined
             });
@@ -145,7 +151,7 @@ function AllocationLedger() {
         }
     ];
 
-    const hasActiveFilters = Boolean(search || batch || allocationType || status);
+    const hasActiveFilters = Boolean(search || batch || courseId || allocationType || status);
 
     return (
         <div className="space-y-6">
@@ -252,6 +258,25 @@ function AllocationLedger() {
                         ))}
                     </select>
 
+                    {courses.length > 0 && (
+                        <select
+                            aria-label="Filter by course"
+                            value={courseId}
+                            onChange={(e) => {
+                                setCourseId(e.target.value);
+                                setPage(1);
+                            }}
+                            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-700 outline-none focus:border-[#0A4FD8]"
+                        >
+                            <option value="">All Courses</option>
+                            {courses.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                    {c.courseCode} — {c.title}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+
                     <select
                         value={allocationType}
                         onChange={(e) => {
@@ -339,7 +364,15 @@ function AllocationLedger() {
                                             {row.projectTitle}
                                         </td>
                                         <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
-                                            {row.projectCode}
+                                            <span>{row.projectCode}</span>
+                                            {row.courseCode && (
+                                                <span
+                                                    title={row.courseTitle || row.courseCode}
+                                                    className="ml-1.5 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#23418F]"
+                                                >
+                                                    {row.courseCode}
+                                                </span>
+                                            )}
                                         </td>
                                         <td className="px-4 py-3.5 text-slate-700">
                                             {row.facultyName || (

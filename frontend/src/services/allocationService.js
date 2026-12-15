@@ -1,7 +1,9 @@
 import api from "./authService";
 
-export const getAssignmentOptions = async () => {
-    const response = await api.get("/allocations/options");
+export const getAssignmentOptions = async (courseId = null) => {
+    const response = await api.get("/allocations/options", {
+        params: courseId ? { courseId } : {}
+    });
     return response.data;
 };
 
@@ -17,6 +19,16 @@ export const studentSelectProject = async (payload) => {
 
 export const decidePendingAllocation = async (allocationId, payload) => {
     const response = await api.patch(`/allocations/${allocationId}/decision`, payload);
+    return response.data;
+};
+
+export const deleteAllocation = async (allocationId) => {
+    const response = await api.delete(`/allocations/${allocationId}`);
+    return response.data;
+};
+
+export const bulkManageAllocations = async (payload) => {
+    const response = await api.post("/allocations/bulk-action", payload);
     return response.data;
 };
 
@@ -49,8 +61,10 @@ export const exportAllocationsExcel = async (params = {}) => {
     window.URL.revokeObjectURL(url);
 };
 
-export const getMyProject = async () => {
-    const response = await api.get("/allocations/my-project");
+export const getMyProject = async (courseId = null) => {
+    const response = await api.get("/allocations/my-project", {
+        params: courseId ? { courseId } : {}
+    });
     return response.data;
 };
 
@@ -59,6 +73,13 @@ export const updateMilestoneStage = async (allocationId, stageOrder, payload) =>
         `/allocations/${allocationId}/milestones/${stageOrder}`,
         payload
     );
+    return response.data;
+};
+
+export const bulkUpdateMilestones = async (allocationId, stages) => {
+    const response = await api.patch(`/allocations/${allocationId}/milestones`, {
+        stages
+    });
     return response.data;
 };
 

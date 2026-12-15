@@ -67,11 +67,15 @@ const formatDateShort = (value) => {
 
 export default function StudentTeamSection({
     teamState,
+    activeCourseId,
     onStateChange,
     onToast,
 }) {
     const team = teamState?.team || null;
     const role = teamState?.role || null;
+    const activeCourse = teamState?.activeCourse || null;
+    const resolvedCourseId =
+        activeCourseId || teamState?.activeCourseId || activeCourse?.id || null;
     const sentInvitations = teamState?.sentInvitations || [];
     const receivedInvitations = teamState?.receivedInvitations || [];
     const defaultExpiry = Number(
@@ -107,7 +111,10 @@ export default function StudentTeamSection({
         const timer = setTimeout(async () => {
             try {
                 setSearchingCandidates(true);
-                const res = await searchStudentCandidates(cleanInviteQuery);
+                const res = await searchStudentCandidates(
+                    cleanInviteQuery,
+                    resolvedCourseId
+                );
                 if (!cancelled) {
                     setCandidateResults(res.students || []);
                 }
@@ -122,7 +129,7 @@ export default function StudentTeamSection({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [cleanInviteQuery, role]);
+    }, [cleanInviteQuery, role, resolvedCourseId]);
 
     const pendingReceived = receivedInvitations.filter(
         (inv) => inv.status === "PENDING"
@@ -140,6 +147,7 @@ export default function StudentTeamSection({
             const res = await createStudentTeam({
                 teamName: teamForm.teamName.trim(),
                 teamCode: teamForm.teamCode.trim() || undefined,
+                courseId: resolvedCourseId || undefined,
             });
             setTeamForm({ teamName: "", teamCode: "" });
             onStateChange?.(res);
@@ -166,6 +174,8 @@ export default function StudentTeamSection({
             const res = await sendTeamInvitation({
                 identifier: inviteIdentifier.trim(),
                 expiryHours: Number(inviteExpiryHours) || defaultExpiry,
+                teamId: team?.id,
+                courseId: resolvedCourseId || undefined,
             });
             setInviteIdentifier("");
             setCandidateResults([]);
@@ -229,7 +239,10 @@ export default function StudentTeamSection({
         if (!removeMemberTarget) return;
         try {
             setActionLoading(true);
-            const res = await removeTeamMember(removeMemberTarget.id);
+            const res = await removeTeamMember(removeMemberTarget.id, {
+                teamId: team?.id,
+                courseId: resolvedCourseId || undefined,
+            });
             setRemoveMemberTarget(null);
             onStateChange?.(res);
             onToast(res.message || "Team member removed.");
@@ -261,7 +274,7 @@ export default function StudentTeamSection({
                                     Pending Team Invitations ({pendingReceived.length})
                                 </h3>
                                 <p className="text-xs text-slate-600">
-                                    Review incoming invitations. A student can belong to only one active team.
+                                    Review incoming invitations. A student can belong to one active team per course.
                                 </p>
                             </div>
                         </div>
@@ -269,7 +282,19 @@ export default function StudentTeamSection({
 
                     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                         {pendingReceived.map((inv) => {
-                            const acceptBlocked = Boolean(team);
+                            const invCourseId = inv.courseId
+                                ? Number(inv.courseId)
+                                : null;
+                            const activeCourseNum = resolvedCourseId
+                                ? Number(resolvedCourseId)
+                                : null;
+                            const acceptBlocked = Boolean(
+                                inv.alreadyInTeam ||
+                                    (team &&
+                                        (!invCourseId ||
+                                            !activeCourseNum ||
+                                            invCourseId === activeCourseNum))
+                            );
                             return (
                                 <div
                                     key={inv.id}
@@ -278,6 +303,12 @@ export default function StudentTeamSection({
                                     <div>
                                         <div className="flex items-start justify-between gap-2">
                                             <div>
+                                                {(inv.courseCode || inv.courseTitle) && (
+                                                    <span className="mb-1 inline-flex rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#1E3A8A]">
+                                                        {inv.courseCode}
+                                                        {inv.courseTitle ? ` · ${inv.courseTitle}` : ""}
+                                                    </span>
+                                                )}
                                                 <p className="text-sm font-bold text-slate-900">
                                                     {inv.teamName}
                                                 </p>
@@ -352,6 +383,11 @@ export default function StudentTeamSection({
                         <div>
                             <h2 className="text-base font-bold text-slate-900">
                                 Team Management
+                                {activeCourse && (
+                                    <span className="ml-2 rounded-md bg-[#EDF3FF] px-2 py-0.5 font-mono text-xs font-semibold text-[#1E3A8A]">
+                                        {activeCourse.courseCode}
+                                    </span>
+                                )}
                             </h2>
                             <p className="text-xs text-slate-500">
                                 Create a team (max {maxTeamSize} members), invite classmates, and manage team membership.

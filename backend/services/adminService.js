@@ -12,6 +12,7 @@ const DEFAULT_SETTINGS = {
     project_coordinator: "Dr. Rajeev Saxena",
     selection_deadline: "2026-12-31",
     max_team_size: 4,
+    allocation_mode: "TEAM",
     team_invitation_expiry_hours: 72,
     allow_student_self_selection: true,
     require_faculty_approval: false
@@ -33,6 +34,7 @@ export const getSystemSettings = async () => {
             project_coordinator,
             DATE_FORMAT(selection_deadline, '%Y-%m-%d') AS selection_deadline,
             max_team_size,
+            allocation_mode,
             team_invitation_expiry_hours,
             allow_student_self_selection,
             require_faculty_approval,
@@ -46,15 +48,16 @@ export const getSystemSettings = async () => {
         await db.execute(
             `INSERT IGNORE INTO system_settings (
                 id, department_name, academic_year, project_coordinator,
-                selection_deadline, max_team_size, team_invitation_expiry_hours,
+                selection_deadline, max_team_size, allocation_mode, team_invitation_expiry_hours,
                 allow_student_self_selection, require_faculty_approval
-            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 DEFAULT_SETTINGS.department_name,
                 DEFAULT_SETTINGS.academic_year,
                 DEFAULT_SETTINGS.project_coordinator,
                 DEFAULT_SETTINGS.selection_deadline,
                 DEFAULT_SETTINGS.max_team_size,
+                DEFAULT_SETTINGS.allocation_mode,
                 DEFAULT_SETTINGS.team_invitation_expiry_hours,
                 DEFAULT_SETTINGS.allow_student_self_selection,
                 DEFAULT_SETTINGS.require_faculty_approval
@@ -69,6 +72,7 @@ export const getSystemSettings = async () => {
     settingsCache = {
         ...row,
         max_team_size: Number(row.max_team_size),
+        allocation_mode: row.allocation_mode === "INDIVIDUAL" ? "INDIVIDUAL" : "TEAM",
         team_invitation_expiry_hours: Number(row.team_invitation_expiry_hours || 72),
         allow_student_self_selection: Boolean(row.allow_student_self_selection),
         require_faculty_approval: Boolean(row.require_faculty_approval)
@@ -108,6 +112,11 @@ export const updateSystemSettings = async (payload) => {
             ? Number(payload.max_team_size)
             : current.max_team_size;
 
+    const allocationMode =
+        payload.allocation_mode !== undefined
+            ? String(payload.allocation_mode).trim().toUpperCase()
+            : current.allocation_mode || "TEAM";
+
     const teamInvitationExpiryHours =
         payload.team_invitation_expiry_hours !== undefined
             ? Number(payload.team_invitation_expiry_hours)
@@ -137,6 +146,12 @@ export const updateSystemSettings = async (payload) => {
         throw error;
     }
 
+    if (!["TEAM", "INDIVIDUAL"].includes(allocationMode)) {
+        const error = new Error("Allocation mode must be TEAM or INDIVIDUAL.");
+        error.statusCode = 400;
+        throw error;
+    }
+
     if (
         !Number.isInteger(teamInvitationExpiryHours) ||
         teamInvitationExpiryHours < 1 ||
@@ -154,6 +169,7 @@ export const updateSystemSettings = async (payload) => {
              project_coordinator = ?,
              selection_deadline = ?,
              max_team_size = ?,
+             allocation_mode = ?,
              team_invitation_expiry_hours = ?,
              allow_student_self_selection = ?,
              require_faculty_approval = ?
@@ -164,6 +180,7 @@ export const updateSystemSettings = async (payload) => {
             projectCoordinator,
             selectionDeadline,
             maxTeamSize,
+            allocationMode,
             teamInvitationExpiryHours,
             allowSelfSelection,
             requireFacultyApproval

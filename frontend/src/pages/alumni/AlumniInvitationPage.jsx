@@ -207,7 +207,7 @@ function AlumniInvitationPage() {
                     </p>
 
                     <p className="mt-2 text-xs text-slate-500">
-                        Your project idea is now pending review by the Project Allocation System team.
+                        Your project idea has been saved directly to the Project Allocation System directory.
                     </p>
                 </div>
             </div>

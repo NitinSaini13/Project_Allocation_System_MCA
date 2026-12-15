@@ -1,22 +1,10 @@
-import { CheckCircle2, X, XCircle } from "lucide-react";
+import { CheckCircle2, ClipboardList, Trash2, Users, X } from "lucide-react";
 
-const APPROVAL_BADGE_MAP = {
-    APPROVED: {
-        label: "Approved",
-        pill: "bg-emerald-50 text-emerald-700",
-        dot: "bg-emerald-500",
-    },
-    PENDING_REVIEW: {
-        label: "Pending Review",
-        pill: "bg-amber-50 text-amber-700",
-        dot: "bg-amber-500",
-    },
-    REJECTED: {
-        label: "Rejected",
-        pill: "bg-red-50 text-red-700",
-        dot: "bg-red-500",
-    },
-};
+const AVAILABILITY_OPTIONS = [
+    { value: "AVAILABLE", label: "Available" },
+    { value: "FACULTY_ASSIGNED", label: "Faculty Assigned" },
+    { value: "SELECTED", label: "Selected" },
+];
 
 const AVAILABILITY_BADGE_MAP = {
     AVAILABLE: {
@@ -49,14 +37,29 @@ const DEFAULT_OUTCOMES = [
 ];
 
 // eslint-disable-next-line react-refresh/only-export-components
-export const canEditProject = (project, role, currentUserId) => {
+export const canEditProject = (
+    project,
+    role,
+    currentUserId = null,
+    hasAssignedSection = true
+) => {
     if (!project) return false;
-    if (project.contributor_type === "STUDENT") return false;
     if (role === "ADMIN") return true;
-    if (role !== "FACULTY" || project.contributor_type !== "FACULTY") return false;
+    if (role !== "FACULTY") return false;
+    if (hasAssignedSection) return true;
 
-    const ownerId = project.faculty_id ?? project.contributor_id;
-    return Number(ownerId) === Number(currentUserId);
+    const ownerFacultyId =
+        project.faculty_id ??
+        (project.contributor_type === "FACULTY" ? project.contributor_id : null);
+
+    return (
+        project.contributor_type === "FACULTY" &&
+        ownerFacultyId !== null &&
+        ownerFacultyId !== undefined &&
+        currentUserId !== null &&
+        currentUserId !== undefined &&
+        Number(ownerFacultyId) === Number(currentUserId)
+    );
 };
 
 const normalizeOutcomes = (rawOutcomes) => {
@@ -76,42 +79,44 @@ export function ProjectDetailsCard({
     project,
     role,
     currentUserId,
+    hasAssignedSection = true,
     onClose,
     onEdit,
-    onApprove,
-    onReject,
+    onDelete,
     onSelect,
+    onAssign,
+    onMultiTeamToggle,
+    onAvailabilityChange,
     selectDisabled = false,
     selectLabel = "Select Project",
     actionLoading = false,
 }) {
     if (!project) return null;
 
-    const isStudentSubmission = project.contributor_type === "STUDENT";
-    const approvalMeta = isStudentSubmission
-        ? {
-              label: "Student Idea",
-              pill: "bg-indigo-50 text-[#1E3A8A]",
-              dot: "bg-[#1E3A8A]",
-          }
-        : APPROVAL_BADGE_MAP[project.approval_status] || APPROVAL_BADGE_MAP.PENDING_REVIEW;
+    const isMultiTeam = Boolean(
+        project.allow_multiple_teams ?? project.multi_team_eligible
+    );
+    const allowManageProject = canEditProject(
+        project,
+        role,
+        currentUserId,
+        hasAssignedSection
+    );
+    const canManageMultiTeam =
+        allowManageProject && typeof onMultiTeamToggle === "function";
+    const canDeleteProject =
+        allowManageProject && typeof onDelete === "function";
+    const canAssignProject =
+        (role === "ADMIN" || role === "FACULTY") &&
+        typeof onAssign === "function" &&
+        (project.availability_status === "AVAILABLE" || isMultiTeam);
     const availabilityMeta =
         AVAILABILITY_BADGE_MAP[project.availability_status] || AVAILABILITY_BADGE_MAP.AVAILABLE;
 
-    const canModerate = role === "ADMIN" || role === "FACULTY";
-    const showModerateActions =
-        canModerate &&
-        !isStudentSubmission &&
-        project.approval_status === "PENDING_REVIEW" &&
-        typeof onApprove === "function" &&
-        typeof onReject === "function";
-
-    const showEditButton =
-        typeof onEdit === "function" && canEditProject(project, role, currentUserId);
+    const showEditButton = typeof onEdit === "function" && allowManageProject;
 
     const showSelectButton =
         role === "STUDENT" &&
-        project.approval_status === "APPROVED" &&
         project.availability_status === "AVAILABLE" &&
         typeof onSelect === "function";
 
@@ -122,10 +127,20 @@ export function ProjectDetailsCard({
         project.proposed_solution ||
         "Design a secure, measurable platform with real-time data capture, actionable insights and a simple workflow for end users.";
     const outcomes = normalizeOutcomes(project.expected_outcomes ?? project.expected_outcome);
+    const contributorTypeLabel = project.contributor_type
+        ? project.contributor_type.charAt(0) + project.contributor_type.slice(1).toLowerCase()
+        : "Admin";
 
     const metadataRows = [
+        { label: "Contributor Type", value: contributorTypeLabel },
         { label: "Category", value: project.category_name || "—" },
-        { label: "Sustainable Goal", value: project.sdg_code || project.sdg_name || "—" },
+        {
+            label: "Sustainable Goal",
+            value:
+                project.sdg_code && project.sdg_name
+                    ? `${project.sdg_code} — ${project.sdg_name}`
+                    : project.sdg_code || project.sdg_name || "—",
+        },
         { label: "Domain", value: project.domain_name || "—" },
         {
             label: "Technology",
@@ -137,10 +152,10 @@ export function ProjectDetailsCard({
         },
         { label: "Duration", value: project.duration || "12–16 weeks" },
         {
-            label: "Available seats",
+            label: "Team Capacity Mode",
             value:
                 project.available_seats ||
-                (project.allow_multiple_teams ? "Multiple teams" : "1 student / team"),
+                (isMultiTeam ? "2+ Teams Allowed" : "Single Team / Student"),
         },
     ];
 
@@ -184,15 +199,19 @@ export function ProjectDetailsCard({
                         </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <span
-                            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-4 text-[12px] font-medium whitespace-nowrap ${approvalMeta.pill}`}
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-[12px] font-medium whitespace-nowrap ${
+                                isMultiTeam
+                                    ? "bg-[#EDF3FF] text-[#1E3A8A]"
+                                    : "bg-slate-100 text-slate-600"
+                            }`}
                         >
-                            <span className={`h-1.5 w-1.5 rounded-full ${approvalMeta.dot}`} />
-                            {approvalMeta.label}
+                            <Users size={13} />
+                            {isMultiTeam ? "2+ Teams Allowed" : "Single Team"}
                         </span>
                         <span
-                            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-4 text-[12px] font-medium whitespace-nowrap ${availabilityMeta.pill}`}
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-[12px] font-medium whitespace-nowrap ${availabilityMeta.pill}`}
                         >
                             <span className={`h-1.5 w-1.5 rounded-full ${availabilityMeta.dot}`} />
                             {availabilityMeta.label}
@@ -244,7 +263,7 @@ export function ProjectDetailsCard({
                     </div>
 
                     {/* Right specification card */}
-                    <div className="lg:col-span-5">
+                    <div className="space-y-4 lg:col-span-5">
                         <div className="rounded-xl bg-slate-50/90 px-5 py-2">
                             {metadataRows.map((row) => (
                                 <div
@@ -260,34 +279,75 @@ export function ProjectDetailsCard({
                                 </div>
                             ))}
                         </div>
+
+                        {canManageMultiTeam && (
+                            <div className="rounded-xl border border-blue-200 bg-[#F7F9FE] p-4">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                        <p className="text-[13px] font-bold text-slate-900">
+                                            Multiple Teams Sharing
+                                        </p>
+                                        <p className="mt-0.5 text-[11.5px] leading-relaxed text-slate-500">
+                                            Enable two or more teams to select or be assigned this same project.
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={actionLoading}
+                                        onClick={() => onMultiTeamToggle(project, !isMultiTeam)}
+                                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition disabled:opacity-50 ${
+                                            isMultiTeam
+                                                ? "bg-[#1E3A8A] text-white hover:bg-[#172e6e]"
+                                                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        <Users size={13} />
+                                        {isMultiTeam ? "2+ Teams Enabled" : "Allow 2+ Teams"}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {role === "ADMIN" && typeof onAvailabilityChange === "function" && (
+                            <div className="rounded-xl border border-slate-200 bg-white p-4">
+                                <label
+                                    htmlFor="modal-availability-select"
+                                    className="block text-[12px] font-semibold text-slate-700"
+                                >
+                                    Availability Status (Admin Override)
+                                </label>
+                                <select
+                                    id="modal-availability-select"
+                                    value={project.availability_status}
+                                    disabled={actionLoading}
+                                    onChange={(e) => onAvailabilityChange(project, e.target.value)}
+                                    className="mt-2 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] font-semibold text-slate-800 outline-none focus:border-[#1E3A8A] disabled:opacity-50"
+                                >
+                                    {AVAILABILITY_OPTIONS.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                            {opt.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>
 
             {/* Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
-                <div className="flex flex-wrap items-center gap-2">
-                    {showModerateActions && (
-                        <>
-                            <button
-                                type="button"
-                                onClick={() => onApprove(project)}
-                                disabled={actionLoading}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-[13px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                                <CheckCircle2 size={15} />
-                                Approve
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => onReject(project)}
-                                disabled={actionLoading}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-[13px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
-                            >
-                                <XCircle size={15} />
-                                Reject
-                            </button>
-                        </>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 px-6 py-4">
+                <div>
+                    {canDeleteProject && (
+                        <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => onDelete(project)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-[13px] font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                        >
+                            <Trash2 size={14} />
+                            Delete Idea
+                        </button>
                     )}
                 </div>
 
@@ -299,6 +359,17 @@ export function ProjectDetailsCard({
                             className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50"
                         >
                             Close
+                        </button>
+                    )}
+
+                    {canAssignProject && (
+                        <button
+                            type="button"
+                            onClick={() => onAssign(project)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#EDF3FF] px-4 py-2 text-[13px] font-semibold text-[#1E3A8A] transition hover:bg-blue-100"
+                        >
+                            <ClipboardList size={15} />
+                            Assign Project
                         </button>
                     )}
 

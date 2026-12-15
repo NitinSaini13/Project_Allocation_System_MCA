@@ -26,7 +26,6 @@
 //   getLookupTags()
 
 import { db } from "../config/db.js";
-import { createNotification } from "./notificationService.js";
 
 const PROJECT_SELECT = `
     p.id,
@@ -96,7 +95,6 @@ const PROJECT_FROM = `
 
 const CONTRIBUTOR_TYPES = ["ADMIN", "FACULTY", "ALUMNI", "STUDENT"];
 const DIFFICULTIES = ["EASY", "INTERMEDIATE", "ADVANCED"];
-const APPROVAL_STATUSES = ["PENDING_REVIEW", "APPROVED", "REJECTED"];
 const AVAILABILITY_STATUSES = ["AVAILABLE", "FACULTY_ASSIGNED", "SELECTED"];
 
 const MAX_TITLE_LENGTH = 200;
@@ -297,7 +295,7 @@ const insertProject = async (payload, contributor) => {
                  alumni_id, faculty_id,
                  category_id, sdg_id, domain_id, difficulty,
                  approval_status, availability_status, allow_multiple_teams)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_REVIEW', 'AVAILABLE', ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 'AVAILABLE', ?)`,
             [
                 projectCode,
                 String(payload.title).trim(),
@@ -382,6 +380,124 @@ export const createProjectForAlumni = async (payload) => {
 // ---------------------------------------------------------------------------
 // List / search / filter / paginate
 // ---------------------------------------------------------------------------
+// Enrich project objects with per-course availability and student duplicate-pick guards.
+const enrichProjectsWithCourseContext = async (projects, { courseId = null, actorUser = null } = {}) => {
+    if (!projects.length) return projects;
+
+    const numericCourseId =
+        courseId !== null && courseId !== undefined && String(courseId).trim() !== ""
+            ? Number(courseId)
+            : null;
+    let course = null;
+    if (numericCourseId && Number.isInteger(numericCourseId) && numericCourseId > 0) {
+        const [cRows] = await db.execute(
+            `SELECT id, course_code, title, allow_cross_course_repick
+             FROM courses WHERE id = ? AND is_active = TRUE LIMIT 1`,
+            [numericCourseId]
+        );
+        course = cRows[0] || null;
+    }
+
+    const projectIds = projects.map((p) => p.id);
+    const placeholders = projectIds.map(() => "?").join(", ");
+
+    const [allocRows] = await db.execute(
+        `SELECT pa.project_id AS projectId, pa.course_id AS courseId, pa.status,
+                c.course_code AS courseCode
+         FROM project_allocations pa
+         LEFT JOIN courses c ON c.id = pa.course_id
+         WHERE pa.project_id IN (${placeholders})
+           AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')`,
+        projectIds
+    );
+
+    const allocsByProject = new Map();
+    for (const a of allocRows) {
+        if (!allocsByProject.has(a.projectId)) allocsByProject.set(a.projectId, []);
+        allocsByProject.get(a.projectId).push(a);
+    }
+
+    const studentUsedMap = new Map();
+    if (actorUser?.role === "STUDENT" && actorUser?.id) {
+        const [stuRows] = await db.execute(
+            `SELECT DISTINCT pa.project_id AS projectId, c.course_code AS courseCode
+             FROM project_allocations pa
+             LEFT JOIN courses c ON c.id = pa.course_id
+             LEFT JOIN team_members tm ON pa.target_type = 'TEAM' AND tm.team_id = pa.team_id
+             WHERE pa.project_id IN (${placeholders})
+               AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+               AND ((pa.target_type = 'STUDENT' AND pa.student_id = ?) OR tm.student_id = ?)`,
+            [...projectIds, actorUser.id, actorUser.id]
+        );
+        for (const r of stuRows) {
+            if (!studentUsedMap.has(r.projectId)) {
+                studentUsedMap.set(r.projectId, r.courseCode || "another course");
+            }
+        }
+    }
+
+    return projects.map((p) => {
+        const pAllocs = allocsByProject.get(p.id) || [];
+        const pickedByYouIn = studentUsedMap.get(p.id) || null;
+
+        if (!course) {
+            return {
+                ...p,
+                course_block_reason: pickedByYouIn
+                    ? `You have already selected this project in ${pickedByYouIn}.`
+                    : "",
+                course_block_label: pickedByYouIn ? "Already Picked" : "",
+                course_selectable: !pickedByYouIn
+            };
+        }
+
+        const sameCourseActive = pAllocs.filter(
+            (a) =>
+                Number(a.courseId || 0) === course.id &&
+                ["PENDING_APPROVAL", "ASSIGNED", "IN_PROGRESS"].includes(a.status)
+        );
+        const otherCourseAllocs = pAllocs.filter((a) => Number(a.courseId || 0) !== course.id);
+
+        if (pickedByYouIn) {
+            return {
+                ...p,
+                availability_status: p.availability_status,
+                course_block_reason: `You already selected this project in ${pickedByYouIn}. You cannot pick the same project twice.`,
+                course_block_label: "Picked Before",
+                course_selectable: false
+            };
+        }
+
+        if (!course.allow_cross_course_repick && otherCourseAllocs.length > 0) {
+            return {
+                ...p,
+                availability_status: "SELECTED",
+                course_block_reason: `This course allows unique unassigned projects only (already assigned in ${otherCourseAllocs[0].courseCode || "another course"}).`,
+                course_block_label: "Used Elsewhere",
+                course_selectable: false
+            };
+        }
+
+        if (!p.allow_multiple_teams && sameCourseActive.length > 0) {
+            return {
+                ...p,
+                availability_status: "SELECTED",
+                course_block_reason: `Already selected in ${course.course_code}.`,
+                course_block_label: "Unavailable",
+                course_selectable: false
+            };
+        }
+
+        return {
+            ...p,
+            availability_status: "AVAILABLE",
+            course_block_reason: "",
+            course_block_label: "",
+            course_selectable: true
+        };
+    });
+};
+
 export const listProjects = async ({
     search,
     category_id,
@@ -389,9 +505,9 @@ export const listProjects = async ({
     domain_id,
     difficulty,
     contributor_type,
-    approval_status,
     availability_status,
-    role,
+    courseId,
+    actorUser,
     page = 1,
     limit = 10,
 }) => {
@@ -402,15 +518,7 @@ export const listProjects = async ({
     const where = ["p.deleted_at IS NULL"];
     const params = [];
 
-    // Students only ever see approved projects.
-    if (role === "STUDENT") {
-        where.push("p.approval_status = 'APPROVED'");
-    } else if (approval_status && APPROVAL_STATUSES.includes(approval_status)) {
-        where.push("p.approval_status = ?");
-        params.push(approval_status);
-    }
-
-    if (availability_status && AVAILABILITY_STATUSES.includes(availability_status)) {
+    if (!courseId && availability_status && AVAILABILITY_STATUSES.includes(availability_status)) {
         where.push("p.availability_status = ?");
         params.push(availability_status);
     }
@@ -466,7 +574,8 @@ export const listProjects = async ({
     ]);
     const total = countRows[0].total;
 
-    const data = await shapeProjects(rows);
+    const shaped = await shapeProjects(rows);
+    const data = await enrichProjectsWithCourseContext(shaped, { courseId, actorUser });
 
     return {
         data,
@@ -482,7 +591,7 @@ export const listProjects = async ({
 // ---------------------------------------------------------------------------
 // Single project (with lookup names via joins + tech tags)
 // ---------------------------------------------------------------------------
-export const getProjectById = async (id) => {
+export const getProjectById = async (id, { courseId = null, actorUser = null } = {}) => {
     if (!isPositiveInt(id)) return null;
 
     const [rows] = await db.execute(
@@ -495,14 +604,61 @@ export const getProjectById = async (id) => {
 
     if (rows.length === 0) return null;
 
-    const [project] = await shapeProjects(rows);
+    const shaped = await shapeProjects(rows);
+    const [project] = await enrichProjectsWithCourseContext(shaped, { courseId, actorUser });
     return project;
 };
 
 // ---------------------------------------------------------------------------
-// Update project fields + tech tags (ADMIN any project; FACULTY own only).
+// Update project fields + tech tags (ADMIN & FACULTY).
 // approval_status and availability_status are intentionally NOT changed here.
 // ---------------------------------------------------------------------------
+export const facultyHasAssignedSection = async (facultyUserId, connection = db) => {
+    if (!isPositiveInt(facultyUserId)) return false;
+    const [rows] = await connection.execute(
+        `SELECT 1 FROM section_faculty_assignments WHERE faculty_id = ? LIMIT 1`,
+        [Number(facultyUserId)]
+    );
+    return rows.length > 0;
+};
+
+const assertCanManageProject = async (
+    project,
+    user,
+    { actionLabel = "modify", connection = db } = {}
+) => {
+    if (!user) {
+        const error = new Error("Authentication required.");
+        error.statusCode = 401;
+        throw error;
+    }
+
+    if (user.role === "ADMIN") return;
+
+    if (user.role !== "FACULTY") {
+        const error = new Error(`You are not allowed to ${actionLabel} projects.`);
+        error.statusCode = 403;
+        throw error;
+    }
+
+    const isOwner =
+        project.contributor_type === "FACULTY" &&
+        project.faculty_id !== null &&
+        project.faculty_id !== undefined &&
+        Number(project.faculty_id) === Number(user.id);
+
+    if (isOwner) return;
+
+    const hasSection = await facultyHasAssignedSection(user.id, connection);
+    if (!hasSection) {
+        const error = new Error(
+            "Faculty members without an assigned section can only edit or delete their own project ideas."
+        );
+        error.statusCode = 403;
+        throw error;
+    }
+};
+
 export const updateProject = async (id, payload, user) => {
     if (!isPositiveInt(id)) throw new Error("Invalid project id.");
 
@@ -513,22 +669,7 @@ export const updateProject = async (id, payload, user) => {
         throw error;
     }
 
-    // Faculty may only edit FACULTY projects they contributed.
-    if (user.role === "FACULTY") {
-        if (
-            existing.contributor_type !== "FACULTY" ||
-            Number(existing.faculty_id) !== Number(user.id)
-        ) {
-            const error = new Error("You can only edit your own project ideas.");
-            error.statusCode = 403;
-            throw error;
-        }
-    }
-    if (!["ADMIN", "FACULTY"].includes(user.role)) {
-        const error = new Error("You are not allowed to edit projects.");
-        error.statusCode = 403;
-        throw error;
-    }
+    await assertCanManageProject(existing, user, { actionLabel: "edit" });
 
     validateProjectPayload(payload);
 
@@ -586,59 +727,35 @@ export const updateProject = async (id, payload, user) => {
             );
         }
 
+        // Keep linked student_project_ideas mirror synchronized if this project originated from a student idea.
+        await connection.execute(
+            `UPDATE student_project_ideas
+             SET title = ?,
+                 description = ?,
+                 category_id = ?,
+                 sdg_id = ?,
+                 domain_id = ?,
+                 difficulty = ?,
+                 technology_stack = ?
+             WHERE project_id = ? AND deleted_at IS NULL`,
+            [
+                String(payload.title).trim(),
+                String(payload.description).trim(),
+                Number(payload.category_id),
+                Number(payload.sdg_id),
+                resolvedDomainId,
+                payload.difficulty,
+                tags.join(", ").slice(0, 500),
+                Number(id),
+            ]
+        );
+
         await connection.commit();
     } catch (error) {
         await connection.rollback();
         throw error;
     } finally {
         connection.release();
-    }
-
-    return getProjectById(id);
-};
-
-// ---------------------------------------------------------------------------
-// Approve / reject / status update (ADMIN + FACULTY via route).
-// Canonical statuses: PENDING_REVIEW / APPROVED / REJECTED.
-// Transition rules and actor audit are pending business confirmation.
-// ---------------------------------------------------------------------------
-export const updateProjectStatus = async (id, approvalStatus, actor) => {
-    if (!isPositiveInt(id)) throw new Error("Invalid project id.");
-    if (!APPROVAL_STATUSES.includes(approvalStatus)) {
-        throw new Error("Invalid approval_status.");
-    }
-
-    const [existing] = await db.execute(
-        `SELECT id, project_code, title, contributor_type, faculty_id FROM project_ideas WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
-        [Number(id)]
-    );
-
-    if (existing.length === 0) {
-        const error = new Error("Project not found.");
-        error.statusCode = 404;
-        throw error;
-    }
-
-    const row = existing[0];
-
-    await db.execute(
-        `UPDATE project_ideas
-         SET approval_status = ?
-         WHERE id = ?`,
-        [approvalStatus, Number(id)]
-    );
-
-    if (row.faculty_id && ["APPROVED", "REJECTED"].includes(approvalStatus)) {
-        const verb = approvalStatus === "APPROVED" ? "approved" : "rejected";
-        try {
-            await createNotification(
-                row.faculty_id,
-                `Project Idea ${approvalStatus === "APPROVED" ? "Approved" : "Rejected"}`,
-                `Your project idea "${row.title}" (${row.project_code}) was ${verb} by ${actor?.name || actor?.role || "Coordinator"}.`
-            );
-        } catch (notifErr) {
-            console.error("Project status notification failed:", notifErr.message);
-        }
     }
 
     return getProjectById(id);
@@ -655,12 +772,6 @@ export const validateSelectable = async (projectId) => {
     if (!project) {
         const error = new Error("Project not found.");
         error.statusCode = 404;
-        throw error;
-    }
-
-    if (project.approval_status !== "APPROVED") {
-        const error = new Error("Project is not approved for allocation.");
-        error.statusCode = 409;
         throw error;
     }
 
@@ -705,21 +816,28 @@ export const updateAvailability = async (projectId, availabilityStatus) => {
 };
 
 // Multi-team eligibility toggle (ADMIN / FACULTY via Project Ideas directory).
-export const updateMultiTeamEligibility = async (projectId, allowMultipleTeams) => {
+export const updateMultiTeamEligibility = async (projectId, allowMultipleTeams, user = null) => {
     if (!isPositiveInt(projectId)) throw new Error("Invalid project id.");
     if (typeof allowMultipleTeams !== "boolean") {
         throw new Error("allow_multiple_teams must be a boolean.");
     }
 
-    const [existing] = await db.execute(
-        `SELECT id FROM project_ideas WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+    const [existingRows] = await db.execute(
+        `SELECT id, contributor_type, faculty_id
+         FROM project_ideas
+         WHERE id = ? AND deleted_at IS NULL
+         LIMIT 1`,
         [Number(projectId)]
     );
 
-    if (existing.length === 0) {
+    if (existingRows.length === 0) {
         const error = new Error("Project not found.");
         error.statusCode = 404;
         throw error;
+    }
+
+    if (user) {
+        await assertCanManageProject(existingRows[0], user, { actionLabel: "update" });
     }
 
     await db.execute(
@@ -730,6 +848,80 @@ export const updateMultiTeamEligibility = async (projectId, allowMultipleTeams) 
     );
 
     return getProjectById(projectId);
+};
+
+// Soft-delete project idea (ADMIN / FACULTY) when no active allocation references it.
+export const deleteProject = async (id, user) => {
+    if (!isPositiveInt(id)) throw new Error("Invalid project id.");
+    if (!["ADMIN", "FACULTY"].includes(user?.role)) {
+        const error = new Error("You are not allowed to delete projects.");
+        error.statusCode = 403;
+        throw error;
+    }
+
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const [rows] = await connection.execute(
+            `SELECT id, project_code, title, contributor_type, faculty_id, student_id
+             FROM project_ideas
+             WHERE id = ? AND deleted_at IS NULL
+             LIMIT 1 FOR UPDATE`,
+            [Number(id)]
+        );
+        if (rows.length === 0) {
+            const error = new Error("Project not found.");
+            error.statusCode = 404;
+            throw error;
+        }
+        const project = rows[0];
+
+        await assertCanManageProject(project, user, { actionLabel: "delete", connection });
+
+        const [allocRows] = await connection.execute(
+            `SELECT allocation_code
+             FROM project_allocations
+             WHERE project_id = ?
+               AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+             LIMIT 1 FOR UPDATE`,
+            [project.id]
+        );
+        if (allocRows.length > 0) {
+            const error = new Error(
+                `Cannot delete "${project.title}" because it has active allocation ${allocRows[0].allocation_code}.`
+            );
+            error.statusCode = 409;
+            throw error;
+        }
+
+        await connection.execute(
+            `UPDATE project_ideas
+             SET deleted_at = NOW(), deleted_by_user_id = ?
+             WHERE id = ?`,
+            [user.id, project.id]
+        );
+
+        await connection.execute(
+            `UPDATE student_project_ideas
+             SET deleted_at = NOW(), deleted_by_user_id = ?
+             WHERE project_id = ? AND deleted_at IS NULL`,
+            [user.id, project.id]
+        );
+
+        await connection.commit();
+        return {
+            id: project.id,
+            project_code: project.project_code,
+            title: project.title,
+            contributor_type: project.contributor_type,
+        };
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
 };
 
 // ---------------------------------------------------------------------------

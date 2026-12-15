@@ -475,7 +475,7 @@ export const reassignProject = async ({
         const [rows] = await connection.execute(
             `SELECT sc.id, sc.allocation_id, sc.faculty_id, sc.status,
                     pa.faculty_id AS currentFacultyId, pa.student_id, pa.team_id,
-                    pa.target_type, pa.project_id AS currentProjectId,
+                    pa.course_id, pa.target_type, pa.project_id AS currentProjectId,
                     pa.batch, pa.deadline_date,
                     pi.title AS project_title, pi.project_code AS project_code,
                     pa.allocation_code
@@ -518,12 +518,44 @@ export const reassignProject = async ({
         }
 
         const newProject = projectRows[0];
-        if (newProject.approval_status !== "APPROVED") {
-            throw new AppError("The new project is not approved for allocation.", 400);
+
+        // Check course-aware project eligibility if new project is in a course
+        const concernCourseScopeId = concern.course_id ? Number(concern.course_id) : 0;
+        let allowCrossRepick = true;
+        if (concern.course_id) {
+            const [cRows] = await connection.execute(
+                `SELECT allow_cross_course_repick FROM courses WHERE id = ? LIMIT 1`,
+                [concern.course_id]
+            );
+            allowCrossRepick = cRows[0] ? Boolean(cRows[0].allow_cross_course_repick) : true;
         }
 
-        if (!newProject.allow_multiple_teams && newProject.availability_status !== "AVAILABLE") {
+        if (!concern.course_id && !newProject.allow_multiple_teams && newProject.availability_status !== "AVAILABLE") {
             throw new AppError("The new project is not available for assignment.", 409);
+        }
+        if (concern.course_id && !allowCrossRepick) {
+            const [otherUsed] = await connection.execute(
+                `SELECT allocation_code FROM project_allocations
+                 WHERE project_id = ? AND (course_id IS NULL OR course_id <> ?)
+                   AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+                 LIMIT 1`,
+                [newProjectId, concern.course_id]
+            );
+            if (otherUsed.length > 0) {
+                throw new AppError("This course requires unique unassigned projects only.", 409);
+            }
+        }
+        if (concern.course_id && !newProject.allow_multiple_teams) {
+            const [sameCourseUsed] = await connection.execute(
+                `SELECT allocation_code FROM project_allocations
+                 WHERE project_id = ? AND course_id = ?
+                   AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
+                 LIMIT 1`,
+                [newProjectId, concern.course_id]
+            );
+            if (sameCourseUsed.length > 0) {
+                throw new AppError("Selected project is already allocated in this course.", 409);
+            }
         }
 
         // Determine the new faculty (allow null if neither explicit nor project faculty exists)
@@ -534,7 +566,7 @@ export const reassignProject = async ({
         const targetId =
             targetType === "TEAM" ? concern.team_id : concern.student_id;
 
-        // Check if target already has an active allocation
+        // Check if target already has an active allocation in the same course
         const targetCondition =
             targetType === "TEAM"
                 ? "target_type = 'TEAM' AND team_id = ?"
@@ -542,10 +574,11 @@ export const reassignProject = async ({
         const [activeAlloc] = await connection.execute(
             `SELECT id, allocation_code FROM project_allocations
              WHERE ${targetCondition}
+             AND COALESCE(course_id, 0) = ?
              AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
              AND id != ?
              LIMIT 1`,
-            [targetId, concern.allocation_id]
+            [targetId, concernCourseScopeId, concern.allocation_id]
         );
 
         if (activeAlloc.length > 0) {
@@ -597,14 +630,15 @@ export const reassignProject = async ({
 
         const [insertResult] = await connection.execute(
             `INSERT INTO project_allocations
-                (allocation_code, project_id, target_type, team_id, student_id,
+                (allocation_code, project_id, course_id, target_type, team_id, student_id,
                  faculty_id, allocation_type, status, progress_percent,
                  batch, assigned_date, deadline_date, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, 'FACULTY_REASSIGNED', 'ASSIGNED', ?,
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'FACULTY_REASSIGNED', 'ASSIGNED', ?,
                      ?, ?, ?, ?)`,
             [
                 `TMP-${crypto.randomUUID().slice(0, 12)}`,
                 newProjectId,
+                concern.course_id || null,
                 targetType,
                 targetType === "TEAM" ? targetId : null,
                 targetType === "STUDENT" ? targetId : null,

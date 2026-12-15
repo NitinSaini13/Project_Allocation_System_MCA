@@ -3,6 +3,11 @@ import { db } from "../config/db.js";
 import { isEmailConfigured, sendEmail } from "./emailService.js";
 import { createBulkNotifications, createNotification } from "./notificationService.js";
 import { getSystemSettings } from "./adminService.js";
+import {
+    getCoursesForUser,
+    resolveEffectiveClassRules,
+    resolveTeamCapacityLimit
+} from "./sectionService.js";
 
 export class TeamServiceError extends Error {
     constructor(message, statusCode = 400) {
@@ -32,11 +37,6 @@ const formatDateTime = (dateValue) => {
         hour: "2-digit",
         minute: "2-digit"
     });
-};
-
-const resolveMaxStudentTeamSize = (settings) => {
-    const configured = Number(settings?.max_team_size || 4);
-    return Math.min(Math.max(Number.isInteger(configured) ? configured : 4, 2), 4);
 };
 
 const generateUniqueTeamCode = async (connection) => {
@@ -129,26 +129,68 @@ const buildTeamInvitationEmail = ({
     };
 };
 
-export const getStudentTeamState = async (studentUserId) => {
-    const settings = await getSystemSettings();
-    const maxTeamSize = resolveMaxStudentTeamSize(settings);
+const resolveStudentCourseContext = async (studentUserId, requestedCourseId = null) => {
+    const courses = await getCoursesForUser({
+        actorUser: { id: studentUserId, role: "STUDENT" }
+    });
+    const numericReq = requestedCourseId !== null && requestedCourseId !== undefined && String(requestedCourseId).trim() !== ""
+        ? Number(requestedCourseId)
+        : null;
+
+    let activeCourse = null;
+    if (numericReq !== null) {
+        if (!Number.isInteger(numericReq) || numericReq <= 0) {
+            throw new TeamServiceError("Invalid course ID.", 400);
+        }
+        activeCourse = courses.find((c) => c.id === numericReq) || null;
+        if (!activeCourse) {
+            throw new TeamServiceError(
+                "Selected course is not active or not assigned to your class section.",
+                403
+            );
+        }
+    } else if (courses.length > 0) {
+        activeCourse = courses[0];
+    }
+
+    return {
+        courses,
+        activeCourse,
+        activeCourseId: activeCourse ? activeCourse.id : null,
+        courseScopeId: activeCourse ? activeCourse.id : 0
+    };
+};
+
+export const getStudentTeamState = async (studentUserId, requestedCourseId = null) => {
+    const [settings, classRules, courseCtx] = await Promise.all([
+        getSystemSettings(),
+        resolveEffectiveClassRules({ studentUserId }),
+        resolveStudentCourseContext(studentUserId, requestedCourseId)
+    ]);
+    const classMaxTeamSize = classRules.maxTeamSize;
     const defaultExpiryHours = Number(settings?.team_invitation_expiry_hours || 72);
+    const { courses, activeCourse, activeCourseId, courseScopeId } = courseCtx;
 
     await expireOverdueInvitations(db);
 
     const [teamRows] = await db.execute(
         `SELECT t.id, t.team_code AS teamCode, t.team_name AS teamName, t.batch,
+                t.course_id AS courseId, c.course_code AS courseCode, c.title AS courseTitle,
                 t.leader_student_id AS leaderStudentId, t.assigned_faculty_id AS assignedFacultyId,
+                t.max_members_override AS maxMembersOverride,
                 t.created_at AS createdAt,
                 l.name AS leaderName, l.email AS leaderEmail, l.college_id AS leaderCollegeId,
+                l.section AS leaderSection,
                 f.name AS assignedFacultyName
          FROM team_members tm
          INNER JOIN teams t ON t.id = tm.team_id
+         LEFT JOIN courses c ON c.id = t.course_id
          INNER JOIN users l ON l.id = t.leader_student_id
          LEFT JOIN users f ON f.id = t.assigned_faculty_id
          WHERE tm.student_id = ?
+           AND tm.course_scope_id = ?
          LIMIT 1`,
-        [studentUserId]
+        [studentUserId, courseScopeId]
     );
 
     let team = null;
@@ -159,6 +201,8 @@ export const getStudentTeamState = async (studentUserId) => {
         const baseTeam = teamRows[0];
         const isLeader = Number(baseTeam.leaderStudentId) === Number(studentUserId);
         role = isLeader ? "LEADER" : "MEMBER";
+        const capacityInfo = await resolveTeamCapacityLimit(baseTeam.id);
+        const maxTeamSize = capacityInfo.effectiveMaxSize;
 
         const [memberRows, allocRows, sentRows] = await Promise.all([
             db.execute(
@@ -210,6 +254,7 @@ export const getStudentTeamState = async (studentUserId) => {
             ...baseTeam,
             memberCount: members.length,
             maxTeamSize,
+            maxMembersOverride: capacityInfo.maxMembersOverride,
             members,
             hasActiveAllocation: Boolean(activeAllocation),
             activeAllocation
@@ -218,12 +263,15 @@ export const getStudentTeamState = async (studentUserId) => {
 
     const [receivedRows] = await db.execute(
         `SELECT ti.id, ti.team_id AS teamId, t.team_code AS teamCode, t.team_name AS teamName,
-                t.batch, ti.status, ti.expires_at AS expiresAt, ti.responded_at AS respondedAt,
+                t.batch, t.course_id AS courseId, c.course_code AS courseCode, c.title AS courseTitle,
+                t.max_members_override AS maxMembersOverride,
+                ti.status, ti.expires_at AS expiresAt, ti.responded_at AS respondedAt,
                 ti.created_at AS createdAt,
                 l.name AS leaderName, l.college_id AS leaderCollegeId, l.email AS leaderEmail,
                 (SELECT COUNT(*) FROM team_members tm WHERE tm.team_id = t.id) AS memberCount
          FROM team_invitations ti
          INNER JOIN teams t ON t.id = ti.team_id
+         LEFT JOIN courses c ON c.id = t.course_id
          INNER JOIN users l ON l.id = ti.invited_by_user_id
          WHERE ti.invited_student_id = ?
          ORDER BY CASE WHEN ti.status = 'PENDING' THEN 0 ELSE 1 END, ti.created_at DESC`,
@@ -233,32 +281,42 @@ export const getStudentTeamState = async (studentUserId) => {
     const receivedInvitations = receivedRows.map((inv) => ({
         ...inv,
         memberCount: Number(inv.memberCount || 0),
-        maxTeamSize
+        maxTeamSize: Number(inv.maxMembersOverride || classMaxTeamSize)
     }));
 
     return {
         team,
         role,
+        activeCourseId,
+        activeCourse,
+        courses,
         sentInvitations,
         receivedInvitations,
         settings: {
-            maxTeamSize,
+            maxTeamSize: team ? team.maxTeamSize : classMaxTeamSize,
+            classMaxTeamSize,
+            allocationMode: classRules.allocationMode,
+            canFormTeams: classRules.canFormTeams,
+            section: classRules.section,
             defaultInvitationExpiryHours: defaultExpiryHours
         }
     };
 };
 
-export const searchCandidateStudents = async ({ studentUserId, query = "" }) => {
+export const searchCandidateStudents = async ({ studentUserId, query = "", courseId = null }) => {
     const clean = String(query || "").trim();
     if (clean.length < 2) return [];
 
+    const ctx = await resolveStudentCourseContext(studentUserId, courseId);
     const like = `%${clean}%`;
     const [rows] = await db.execute(
         `SELECT u.id, u.name, u.college_id AS collegeId, u.email,
                 sp.batch, MAX(tm.team_id) AS teamId
          FROM users u
          LEFT JOIN student_profiles sp ON sp.user_id = u.id
-         LEFT JOIN team_members tm ON tm.student_id = u.id
+         LEFT JOIN team_members tm
+           ON tm.student_id = u.id
+          AND tm.course_scope_id = ?
          WHERE u.role = 'STUDENT'
            AND u.account_status IN ('ACTIVE', 'PENDING_ACTIVATION')
            AND u.id <> ?
@@ -266,7 +324,7 @@ export const searchCandidateStudents = async ({ studentUserId, query = "" }) => 
          GROUP BY u.id, u.name, u.college_id, u.email, sp.batch
          ORDER BY CASE WHEN MAX(tm.team_id) IS NULL THEN 0 ELSE 1 END, u.name ASC
          LIMIT 8`,
-        [studentUserId, like, like, like]
+        [ctx.courseScopeId, studentUserId, like, like, like]
     );
 
     return rows.map((row) => ({
@@ -275,7 +333,7 @@ export const searchCandidateStudents = async ({ studentUserId, query = "" }) => 
     }));
 };
 
-export const createStudentTeam = async ({ studentUserId, teamName, teamCode }) => {
+export const createStudentTeam = async ({ studentUserId, teamName, teamCode, courseId = null }) => {
     const cleanName = String(teamName || "").trim();
     const cleanCode = teamCode ? String(teamCode).trim().toUpperCase() : "";
 
@@ -289,12 +347,16 @@ export const createStudentTeam = async ({ studentUserId, teamName, teamCode }) =
         );
     }
 
+    const courseCtx = await resolveStudentCourseContext(studentUserId, courseId);
+    const resolvedCourseId = courseCtx.activeCourseId;
+    const courseScopeId = courseCtx.courseScopeId;
+
     const connection = await db.getConnection();
     try {
         await connection.beginTransaction();
 
         const [studentRows] = await connection.execute(
-            `SELECT u.id, u.name, u.role, sp.batch, sp.assigned_faculty_id
+            `SELECT u.id, u.name, u.role, u.section, sp.batch, sp.assigned_faculty_id
              FROM users u
              LEFT JOIN student_profiles sp ON sp.user_id = u.id
              WHERE u.id = ? AND u.role = 'STUDENT'
@@ -305,17 +367,28 @@ export const createStudentTeam = async ({ studentUserId, teamName, teamCode }) =
             throw new TeamServiceError("Student account not found.", 404);
         }
 
+        const classRules = await resolveEffectiveClassRules({
+            section: studentRows[0].section,
+            connection
+        });
+        if (!classRules.canFormTeams) {
+            throw new TeamServiceError(
+                "Projects are set to single-student mode for your class. Team creation and Team Leader roles are disabled.",
+                403
+            );
+        }
+
         const [existingMembership] = await connection.execute(
             `SELECT t.team_name AS teamName
              FROM team_members tm
              INNER JOIN teams t ON t.id = tm.team_id
-             WHERE tm.student_id = ?
+             WHERE tm.student_id = ? AND tm.course_scope_id = ?
              LIMIT 1 FOR UPDATE`,
-            [studentUserId]
+            [studentUserId, courseScopeId]
         );
         if (existingMembership.length) {
             throw new TeamServiceError(
-                `You already belong to team "${existingMembership[0].teamName}". A student can join only one active team.`,
+                `You already belong to team "${existingMembership[0].teamName}" for this course. A student can join only one active team per course.`,
                 409
             );
         }
@@ -325,23 +398,26 @@ export const createStudentTeam = async ({ studentUserId, teamName, teamCode }) =
              FROM project_allocations
              WHERE target_type = 'STUDENT'
                AND student_id = ?
+               AND COALESCE(course_id, 0) = ?
                AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
              LIMIT 1 FOR UPDATE`,
-            [studentUserId]
+            [studentUserId, courseScopeId]
         );
         if (existingIndividualAlloc.length) {
             throw new TeamServiceError(
-                `You already hold an active individual allocation (${existingIndividualAlloc[0].allocation_code}) and cannot form a new team.`,
+                `You already hold an active individual allocation (${existingIndividualAlloc[0].allocation_code}) in this course and cannot form a new team.`,
                 409
             );
         }
 
         const [dupName] = await connection.execute(
-            `SELECT id FROM teams WHERE LOWER(TRIM(team_name)) = LOWER(?) LIMIT 1`,
-            [cleanName]
+            `SELECT id FROM teams
+             WHERE LOWER(TRIM(team_name)) = LOWER(?) AND COALESCE(course_id, 0) = ?
+             LIMIT 1`,
+            [cleanName, courseScopeId]
         );
         if (dupName.length) {
-            throw new TeamServiceError(`Team name "${cleanName}" is already taken.`, 409);
+            throw new TeamServiceError(`Team name "${cleanName}" is already taken for this course.`, 409);
         }
 
         let resolvedCode = cleanCode;
@@ -359,36 +435,40 @@ export const createStudentTeam = async ({ studentUserId, teamName, teamCode }) =
 
         const resolvedBatch = String(studentRows[0].batch || "2025-27").trim() || "2025-27";
         const [insertTeam] = await connection.execute(
-            `INSERT INTO teams (team_code, team_name, batch, leader_student_id, assigned_faculty_id)
-             VALUES (?, ?, ?, ?, ?)`,
+            `INSERT INTO teams (team_code, team_name, batch, course_id, leader_student_id, assigned_faculty_id)
+             VALUES (?, ?, ?, ?, ?, ?)`,
             [
                 resolvedCode,
                 cleanName,
                 resolvedBatch,
+                resolvedCourseId,
                 studentUserId,
                 studentRows[0].assigned_faculty_id || null
             ]
         );
 
         await connection.execute(
-            `INSERT INTO team_members (team_id, student_id) VALUES (?, ?)`,
-            [insertTeam.insertId, studentUserId]
+            `INSERT INTO team_members (team_id, student_id, course_scope_id) VALUES (?, ?, ?)`,
+            [insertTeam.insertId, studentUserId, courseScopeId]
         );
 
+        const courseLabel = courseCtx.activeCourse
+            ? ` for ${courseCtx.activeCourse.courseCode} (${courseCtx.activeCourse.title})`
+            : "";
         await createNotification(
             studentUserId,
             "Team Created",
-            `You created team "${cleanName}" (${resolvedCode}) as Team Leader.`,
+            `You created team "${cleanName}" (${resolvedCode})${courseLabel} as Team Leader.`,
             connection
         );
 
         await connection.commit();
-        return getStudentTeamState(studentUserId);
+        return getStudentTeamState(studentUserId, resolvedCourseId);
     } catch (error) {
         await connection.rollback();
         if (error.code === "ER_DUP_ENTRY") {
             throw new TeamServiceError(
-                "A team with this Team Name or Team ID already exists, or you already belong to a team.",
+                "A team with this Team Name or Team ID already exists, or you already belong to a team in this course.",
                 409
             );
         }
@@ -398,14 +478,13 @@ export const createStudentTeam = async ({ studentUserId, teamName, teamCode }) =
     }
 };
 
-export const sendTeamInvitation = async ({ leaderUserId, identifier, expiryHours }) => {
+export const sendTeamInvitation = async ({ leaderUserId, teamId = null, courseId = null, identifier, expiryHours }) => {
     const cleanIdentifier = String(identifier || "").trim();
     if (!cleanIdentifier) {
         throw new TeamServiceError("Enter the student's college email address or College ID.", 400);
     }
 
     const settings = await getSystemSettings();
-    const maxTeamSize = resolveMaxStudentTeamSize(settings);
     const defaultExpiry = Number(settings?.team_invitation_expiry_hours || 72);
     const resolvedExpiryHours =
         expiryHours !== undefined && expiryHours !== null && String(expiryHours).trim() !== ""
@@ -426,21 +505,60 @@ export const sendTeamInvitation = async ({ leaderUserId, identifier, expiryHours
     try {
         await connection.beginTransaction();
 
-        const [teamRows] = await connection.execute(
-            `SELECT t.id, t.team_code, t.team_name, t.leader_student_id,
-                    l.name AS leader_name, l.email AS leader_email
-             FROM teams t
-             INNER JOIN users l ON l.id = t.leader_student_id
-             WHERE t.leader_student_id = ?
-             LIMIT 1 FOR UPDATE`,
-            [leaderUserId]
-        );
+        const numericTeamId = teamId ? Number(teamId) : null;
+        const resolvedCourseCtx = !numericTeamId && courseId
+            ? await resolveStudentCourseContext(leaderUserId, courseId)
+            : null;
+        const [teamRows] = numericTeamId
+            ? await connection.execute(
+                  `SELECT t.id, t.team_code, t.team_name, t.course_id, t.leader_student_id,
+                          c.course_code, c.title AS course_title,
+                          l.name AS leader_name, l.email AS leader_email
+                   FROM teams t
+                   LEFT JOIN courses c ON c.id = t.course_id
+                   INNER JOIN users l ON l.id = t.leader_student_id
+                   WHERE t.id = ? AND t.leader_student_id = ?
+                   LIMIT 1 FOR UPDATE`,
+                  [numericTeamId, leaderUserId]
+              )
+            : resolvedCourseCtx
+              ? await connection.execute(
+                    `SELECT t.id, t.team_code, t.team_name, t.course_id, t.leader_student_id,
+                            c.course_code, c.title AS course_title,
+                            l.name AS leader_name, l.email AS leader_email
+                     FROM teams t
+                     LEFT JOIN courses c ON c.id = t.course_id
+                     INNER JOIN users l ON l.id = t.leader_student_id
+                     WHERE t.leader_student_id = ? AND COALESCE(t.course_id, 0) = ?
+                     LIMIT 1 FOR UPDATE`,
+                    [leaderUserId, resolvedCourseCtx.courseScopeId]
+                )
+              : await connection.execute(
+                    `SELECT t.id, t.team_code, t.team_name, t.course_id, t.leader_student_id,
+                            c.course_code, c.title AS course_title,
+                            l.name AS leader_name, l.email AS leader_email
+                     FROM teams t
+                     LEFT JOIN courses c ON c.id = t.course_id
+                     INNER JOIN users l ON l.id = t.leader_student_id
+                     WHERE t.leader_student_id = ?
+                     ORDER BY t.id DESC
+                     LIMIT 1 FOR UPDATE`,
+                    [leaderUserId]
+                );
 
         if (!teamRows.length) {
             throw new TeamServiceError("Only a Team Leader can send team invitations.", 403);
         }
 
         const team = teamRows[0];
+        const capacityInfo = await resolveTeamCapacityLimit(team.id, connection);
+        if (capacityInfo.allocationMode !== "TEAM") {
+            throw new TeamServiceError(
+                "Projects are configured for individual students. Team invitations are disabled.",
+                403
+            );
+        }
+
         await expireOverdueInvitations(connection, "AND team_id = ?", [team.id]);
 
         const [currentMembers] = await connection.execute(
@@ -448,9 +566,10 @@ export const sendTeamInvitation = async ({ leaderUserId, identifier, expiryHours
             [team.id]
         );
 
+        const maxTeamSize = capacityInfo.effectiveMaxSize;
         if (currentMembers.length >= maxTeamSize) {
             throw new TeamServiceError(
-                `Your team already has ${maxTeamSize} members. Maximum team size is ${maxTeamSize}.`,
+                `Your team already has ${currentMembers.length} member(s). Current team limit is ${maxTeamSize}.`,
                 409
             );
         }
@@ -487,17 +606,18 @@ export const sendTeamInvitation = async ({ leaderUserId, identifier, expiryHours
             throw new TeamServiceError(`${target.name} is already a member of your team.`, 409);
         }
 
+        const teamCourseScopeId = Number(team.course_id || 0);
         const [otherTeamRows] = await connection.execute(
             `SELECT t.team_name AS teamName
              FROM team_members tm
              INNER JOIN teams t ON t.id = tm.team_id
-             WHERE tm.student_id = ?
+             WHERE tm.student_id = ? AND tm.course_scope_id = ?
              LIMIT 1 FOR UPDATE`,
-            [target.id]
+            [target.id, teamCourseScopeId]
         );
         if (otherTeamRows.length) {
             throw new TeamServiceError(
-                `${target.name} is already an accepted member of team "${otherTeamRows[0].teamName}".`,
+                `${target.name} is already an accepted member of team "${otherTeamRows[0].teamName}" for this course.`,
                 409
             );
         }
@@ -556,6 +676,7 @@ export const sendTeamInvitation = async ({ leaderUserId, identifier, expiryHours
         };
 
         await connection.commit();
+        emailPayload._courseId = team.course_id || null;
     } catch (error) {
         await connection.rollback();
         throw error;
@@ -599,7 +720,7 @@ export const sendTeamInvitation = async ({ leaderUserId, identifier, expiryHours
         }
     }
 
-    const state = await getStudentTeamState(leaderUserId);
+    const state = await getStudentTeamState(leaderUserId, emailPayload?._courseId ?? courseId ?? null);
     return {
         state,
         emailDelivered,
@@ -615,15 +736,12 @@ export const respondToTeamInvitation = async ({ studentUserId, invitationId, act
         throw new TeamServiceError("Action must be ACCEPT or REJECT.", 400);
     }
 
-    const settings = await getSystemSettings();
-    const maxTeamSize = resolveMaxStudentTeamSize(settings);
-
     const connection = await db.getConnection();
     try {
         await connection.beginTransaction();
 
         const [invRows] = await connection.execute(
-            `SELECT ti.*, t.team_name, t.team_code, t.leader_student_id, t.assigned_faculty_id,
+            `SELECT ti.*, t.team_name, t.team_code, t.course_id, t.leader_student_id, t.assigned_faculty_id,
                     stu.name AS student_name, stu.college_id AS student_college_id
              FROM team_invitations ti
              INNER JOIN teams t ON t.id = ti.team_id
@@ -672,27 +790,40 @@ export const respondToTeamInvitation = async ({ studentUserId, invitationId, act
             await connection.commit();
             return {
                 action: "REJECTED",
-                state: await getStudentTeamState(studentUserId)
+                state: await getStudentTeamState(studentUserId, invitation.course_id || null)
             };
         }
 
-        // ACCEPT: lock team, check student single-team rule, active individual allocation, and team size <= 4
+        // ACCEPT: lock team, verify TEAM mode, per-course team rule, active individual allocation, and effective team size
         await connection.execute(
             `SELECT id FROM teams WHERE id = ? LIMIT 1 FOR UPDATE`,
             [invitation.team_id]
         );
 
+        const inviteCourseScopeId = Number(invitation.course_id || 0);
+        const [studentRules, capacityInfo] = await Promise.all([
+            resolveEffectiveClassRules({ studentUserId, connection }),
+            resolveTeamCapacityLimit(invitation.team_id, connection)
+        ]);
+        if (!studentRules.canFormTeams || capacityInfo.allocationMode !== "TEAM") {
+            throw new TeamServiceError(
+                "Projects are set to single-student mode. Joining a team is disabled for your class.",
+                403
+            );
+        }
+        const maxTeamSize = capacityInfo.effectiveMaxSize;
+
         const [existingTeamRows] = await connection.execute(
             `SELECT t.team_name
              FROM team_members tm
              INNER JOIN teams t ON t.id = tm.team_id
-             WHERE tm.student_id = ?
+             WHERE tm.student_id = ? AND tm.course_scope_id = ?
              LIMIT 1 FOR UPDATE`,
-            [studentUserId]
+            [studentUserId, inviteCourseScopeId]
         );
         if (existingTeamRows.length) {
             throw new TeamServiceError(
-                `You already belong to team "${existingTeamRows[0].team_name}" and cannot accept multiple team invitations.`,
+                `You already belong to team "${existingTeamRows[0].team_name}" in this course and cannot accept multiple team invitations.`,
                 409
             );
         }
@@ -702,13 +833,14 @@ export const respondToTeamInvitation = async ({ studentUserId, invitationId, act
              FROM project_allocations
              WHERE target_type = 'STUDENT'
                AND student_id = ?
+               AND COALESCE(course_id, 0) = ?
                AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
              LIMIT 1 FOR UPDATE`,
-            [studentUserId]
+            [studentUserId, inviteCourseScopeId]
         );
         if (individualAlloc.length) {
             throw new TeamServiceError(
-                `You already hold an individual allocation (${individualAlloc[0].allocation_code}) and cannot join a team.`,
+                `You already hold an individual allocation (${individualAlloc[0].allocation_code}) in this course and cannot join a team.`,
                 409
             );
         }
@@ -733,8 +865,8 @@ export const respondToTeamInvitation = async ({ studentUserId, invitationId, act
         );
 
         await connection.execute(
-            `INSERT INTO team_members (team_id, student_id) VALUES (?, ?)`,
-            [invitation.team_id, studentUserId]
+            `INSERT INTO team_members (team_id, student_id, course_scope_id) VALUES (?, ?, ?)`,
+            [invitation.team_id, studentUserId, inviteCourseScopeId]
         );
 
         if (invitation.assigned_faculty_id) {
@@ -764,12 +896,12 @@ export const respondToTeamInvitation = async ({ studentUserId, invitationId, act
         await connection.commit();
         return {
             action: "ACCEPTED",
-            state: await getStudentTeamState(studentUserId)
+            state: await getStudentTeamState(studentUserId, invitation.course_id || null)
         };
     } catch (error) {
         await connection.rollback();
         if (error.code === "ER_DUP_ENTRY") {
-            throw new TeamServiceError("You already belong to an active team.", 409);
+            throw new TeamServiceError("You already belong to an active team in this course.", 409);
         }
         throw error;
     } finally {
@@ -783,7 +915,7 @@ export const cancelTeamInvitation = async ({ leaderUserId, invitationId }) => {
         await connection.beginTransaction();
 
         const [rows] = await connection.execute(
-            `SELECT ti.id, ti.status
+            `SELECT ti.id, ti.status, t.course_id
              FROM team_invitations ti
              INNER JOIN teams t ON t.id = ti.team_id
              WHERE ti.id = ? AND t.leader_student_id = ?
@@ -804,7 +936,7 @@ export const cancelTeamInvitation = async ({ leaderUserId, invitationId }) => {
         );
 
         await connection.commit();
-        return getStudentTeamState(leaderUserId);
+        return getStudentTeamState(leaderUserId, rows[0].course_id || null);
     } catch (error) {
         await connection.rollback();
         throw error;
@@ -813,7 +945,7 @@ export const cancelTeamInvitation = async ({ leaderUserId, invitationId }) => {
     }
 };
 
-export const removeStudentTeamMember = async ({ leaderUserId, memberStudentId }) => {
+export const removeStudentTeamMember = async ({ leaderUserId, teamId = null, courseId = null, memberStudentId }) => {
     const targetId = Number(memberStudentId);
     if (!Number.isInteger(targetId) || targetId <= 0) {
         throw new TeamServiceError("Invalid team member ID.", 400);
@@ -823,13 +955,34 @@ export const removeStudentTeamMember = async ({ leaderUserId, memberStudentId })
     try {
         await connection.beginTransaction();
 
-        const [teamRows] = await connection.execute(
-            `SELECT id, team_name, team_code, leader_student_id
-             FROM teams
-             WHERE leader_student_id = ?
-             LIMIT 1 FOR UPDATE`,
-            [leaderUserId]
-        );
+        const numericTeamId = teamId ? Number(teamId) : null;
+        const resolvedCourseCtx = !numericTeamId && courseId
+            ? await resolveStudentCourseContext(leaderUserId, courseId)
+            : null;
+        const [teamRows] = numericTeamId
+            ? await connection.execute(
+                  `SELECT id, team_name, team_code, course_id, leader_student_id
+                   FROM teams
+                   WHERE id = ? AND leader_student_id = ?
+                   LIMIT 1 FOR UPDATE`,
+                  [numericTeamId, leaderUserId]
+              )
+            : resolvedCourseCtx
+              ? await connection.execute(
+                    `SELECT id, team_name, team_code, course_id, leader_student_id
+                     FROM teams
+                     WHERE leader_student_id = ? AND COALESCE(course_id, 0) = ?
+                     LIMIT 1 FOR UPDATE`,
+                    [leaderUserId, resolvedCourseCtx.courseScopeId]
+                )
+              : await connection.execute(
+                    `SELECT id, team_name, team_code, course_id, leader_student_id
+                     FROM teams
+                     WHERE leader_student_id = ?
+                     ORDER BY id DESC
+                     LIMIT 1 FOR UPDATE`,
+                    [leaderUserId]
+                );
 
         if (!teamRows.length) {
             throw new TeamServiceError("Only a Team Leader can remove team members.", 403);
@@ -903,7 +1056,7 @@ export const removeStudentTeamMember = async ({ leaderUserId, memberStudentId })
         }
 
         await connection.commit();
-        return getStudentTeamState(leaderUserId);
+        return getStudentTeamState(leaderUserId, team.course_id || null);
     } catch (error) {
         await connection.rollback();
         throw error;

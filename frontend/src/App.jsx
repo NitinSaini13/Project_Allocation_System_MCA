@@ -1,5 +1,5 @@
 import { Suspense, lazy } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
 import DashboardLayout from "./components/dashboard/DashboardLayout";
 import { AuthProvider } from "./context/AuthContext";
@@ -18,6 +18,9 @@ const FacultyProfile = lazy(() => import("./pages/directory/FacultyProfile"));
 const StudentProfile = lazy(() => import("./pages/directory/StudentProfile"));
 const ReportsAnalytics = lazy(() => import("./pages/admin/ReportsAnalytics"));
 const SystemSettings = lazy(() => import("./pages/admin/SystemSettings"));
+const SectionManagement = lazy(() => import("./pages/admin/SectionManagement"));
+const ActivityLogs = lazy(() => import("./pages/admin/ActivityLogs"));
+const FacultyClassWorkspace = lazy(() => import("./pages/faculty/FacultyClassWorkspace"));
 const StudentConcerns = lazy(() => import("./pages/student/concerns/StudentConcerns"));
 const StudentTeamPage = lazy(() => import("./pages/student/StudentTeamPage"));
 const StudentProjectSubmissionPage = lazy(
@@ -29,7 +32,6 @@ const ProjectManagement = lazy(() => import("./pages/project-ideas/ProjectManage
 const ProjectDetails = lazy(() => import("./pages/project-ideas/ProjectDetails"));
 const AlumniDashboard = lazy(() => import("./components/alumni/AlumniDashboard"));
 const AlumniDirectory = lazy(() => import("./components/alumni/AlumniDirectory"));
-const EmailInvitations = lazy(() => import("./pages/alumni/EmailInvitations"));
 const AlumniInvitationPage = lazy(() => import("./pages/alumni/AlumniInvitationPage"));
 
 import "./App.css";
@@ -66,17 +68,19 @@ function App() {
                                     element={<DirectoryManagement key="FACULTY" role="FACULTY" />}
                                 />
                                 <Route path="/admin/teams" element={<TeamManagement />} />
+                                <Route path="/admin/sections" element={<SectionManagement />} />
                                 <Route path="/admin/assignments" element={<FacultyProjectAssignment />} />
                                 <Route path="/admin/concerns" element={<FacultyConcerns />} />
                                 <Route path="/admin/alumni" element={<AlumniDirectory />} />
                                 <Route path="/admin/alumni/dashboard" element={<AlumniDashboard />} />
-                                <Route path="/admin/alumni/directory" element={<AlumniDirectory />} />
-                                <Route path="/admin/invitations" element={<EmailInvitations />} />
+                                <Route path="/admin/alumni/directory" element={<Navigate to="/admin/alumni" replace />} />
+                                <Route path="/admin/invitations" element={<Navigate to="/admin/alumni" replace />} />
 
                                 {/* Project Ideas & Administration */}
                                 <Route path="/admin/projects" element={<ProjectManagement role="ADMIN" />} />
                                 <Route path="/admin/projects/:id" element={<ProjectDetails />} />
                                 <Route path="/admin/reports" element={<ReportsAnalytics />} />
+                                <Route path="/admin/logs" element={<ActivityLogs />} />
                                 <Route path="/admin/settings" element={<SystemSettings />} />
                             </Route>
                         </Route>
@@ -85,6 +89,7 @@ function App() {
                         <Route element={<ProtectedRoute allowedRoles={["FACULTY"]} />}>
                             <Route element={<DashboardLayout />}>
                                 <Route path="/faculty/dashboard" element={<FacultyDashboard />} />
+                                <Route path="/faculty/class" element={<FacultyClassWorkspace />} />
                                 <Route path="/faculty/projects" element={<ProjectManagement role="FACULTY" />} />
                                 <Route path="/faculty/projects/:id" element={<ProjectDetails />} />
                                 <Route path="/faculty/assignments" element={<FacultyProjectAssignment />} />

@@ -12,19 +12,22 @@ import {
 import { createUser, hashUserPassword } from "../services/userService.js";
 import { requestPasswordSetupOrReset } from "../services/passwordService.js";
 import { createBulkNotifications, createNotification } from "../services/notificationService.js";
+import { resolveEffectiveClassRules, resolveTeamCapacityLimit } from "../services/sectionService.js";
+import { recordActivityLog } from "../services/auditLogService.js";
 
 // Existing individual account creation - preserved.
 export const createInternalUser = async (req, res) => {
     let createdUser = null;
 
     try {
-        const { name, email, collegeId, role, password } = req.body;
+        const { name, email, collegeId, role, section, password } = req.body;
 
         createdUser = await createUser({
             name,
             email,
             collegeId,
             role,
+            section: role === "STUDENT" ? section || null : null,
             password,
             createdBy: req.user.id
         });
@@ -53,6 +56,15 @@ export const createInternalUser = async (req, res) => {
         }
 
         if (createdUser.hasPassword) {
+            await recordActivityLog({
+                actor: req.user,
+                action: "USER_CREATED",
+                module: "DIRECTORY",
+                entityType: createdUser.role,
+                entityId: createdUser.id,
+                entityLabel: `${createdUser.name} (${createdUser.email})`,
+                description: `${req.user?.name || "Admin"} created ${createdUser.role} account for ${createdUser.name} (${createdUser.email}).`
+            });
             return res.status(201).json({
                 success: true,
                 emailDelivered: false,
@@ -71,6 +83,16 @@ export const createInternalUser = async (req, res) => {
                 emailError.message
             );
         }
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "USER_CREATED",
+            module: "DIRECTORY",
+            entityType: createdUser.role,
+            entityId: createdUser.id,
+            entityLabel: `${createdUser.name} (${createdUser.email})`,
+            description: `${req.user?.name || "Admin"} created ${createdUser.role} account for ${createdUser.name} (${createdUser.email}).`
+        });
 
         return res.status(201).json({
             success: true,
@@ -687,6 +709,16 @@ export const updateDirectoryUser = async (req, res) => {
 
         invalidateUserAuthCache(id);
 
+        await recordActivityLog({
+            actor: req.user,
+            action: "USER_UPDATED",
+            module: "DIRECTORY",
+            entityType: role,
+            entityId: id,
+            entityLabel: name || existing[0].email || `#${id}`,
+            description: `${req.user?.name || "Admin"} updated ${role.toLowerCase()} directory record #${id}${targetStatus ? ` (status: ${targetStatus})` : ""}.`
+        });
+
         res.json({
             success: true,
             message: "Directory record updated."
@@ -771,21 +803,26 @@ export const getMyProfile = async (req, res) => {
             });
         }
 
+        const requestedCourseId =
+            req.query.courseId !== undefined && req.query.courseId !== null && String(req.query.courseId).trim() !== ""
+                ? Number(req.query.courseId)
+                : null;
+        const requestedScopeId =
+            requestedCourseId && Number.isInteger(requestedCourseId) && requestedCourseId > 0
+                ? requestedCourseId
+                : null;
+
         const [rows] = await db.execute(
             `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
                     u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl,
-                    u.role, u.account_status AS accountStatus,
+                    u.role, u.account_status AS accountStatus, u.section,
                     sp.batch, sp.department, sp.course, sp.semester,
                     sp.excel_synced_at AS excelSyncedAt,
                     f.name AS assignedFacultyName,
-                    fp.designation AS facultyDesignation, fp.room_no AS facultyRoom,
-                    t.id AS teamId, t.team_code AS teamCode, t.team_name AS teamName,
-                    t.leader_student_id AS leaderStudentId
+                    fp.designation AS facultyDesignation, fp.room_no AS facultyRoom
              FROM users u
              LEFT JOIN student_profiles sp ON sp.user_id = u.id
-             LEFT JOIN team_members tm ON tm.student_id = u.id
-             LEFT JOIN teams t ON t.id = tm.team_id
-             LEFT JOIN users f ON f.id = COALESCE(sp.assigned_faculty_id, t.assigned_faculty_id)
+             LEFT JOIN users f ON f.id = sp.assigned_faculty_id
              LEFT JOIN faculty_profiles fp ON fp.user_id = f.id
              WHERE u.id = ? LIMIT 1`,
             [req.user.id]
@@ -800,6 +837,41 @@ export const getMyProfile = async (req, res) => {
 
         const profile = rows[0];
 
+        const [allTeamRows] = await db.execute(
+            `SELECT t.id AS teamId, t.team_code AS teamCode, t.team_name AS teamName,
+                    t.course_id AS courseId, c.course_code AS courseCode, c.title AS courseTitle,
+                    t.leader_student_id AS leaderStudentId,
+                    f.name AS teamFacultyName
+             FROM team_members tm
+             INNER JOIN teams t ON t.id = tm.team_id
+             LEFT JOIN courses c ON c.id = t.course_id
+             LEFT JOIN users f ON f.id = t.assigned_faculty_id
+             WHERE tm.student_id = ?
+             ORDER BY t.id DESC`,
+            [req.user.id]
+        );
+
+        const matchedTeam =
+            requestedScopeId !== null
+                ? allTeamRows.find((t) => Number(t.courseId || 0) === requestedScopeId) || null
+                : allTeamRows[0] || null;
+
+        profile.teamId = matchedTeam?.teamId || null;
+        profile.teamCode = matchedTeam?.teamCode || null;
+        profile.teamName = matchedTeam?.teamName || null;
+        profile.teamCourseId = matchedTeam?.courseId || null;
+        profile.leaderStudentId = matchedTeam?.leaderStudentId || null;
+        profile.assignedFacultyName = profile.assignedFacultyName || matchedTeam?.teamFacultyName || null;
+        profile.teams = allTeamRows.map((t) => ({
+            teamId: t.teamId,
+            teamCode: t.teamCode,
+            teamName: t.teamName,
+            courseId: t.courseId || null,
+            courseCode: t.courseCode || null,
+            courseTitle: t.courseTitle || null,
+            isTeamLeader: Number(t.leaderStudentId) === Number(req.user.id)
+        }));
+
         const membersPromise = profile.teamId
             ? db.execute(
                   `SELECT u.id, u.name, u.college_id AS collegeId,
@@ -810,27 +882,48 @@ export const getMyProfile = async (req, res) => {
               )
             : Promise.resolve([[]]);
 
+        const teamIdList = allTeamRows.map((t) => t.teamId).filter(Boolean);
         const allocationPromise = db.execute(
-            `SELECT pa.allocation_code AS allocationCode, pa.status AS projectStatus,
-                    pa.allocation_type AS allocationType, pi.title AS projectTitle,
-                    pi.project_code AS projectId
-             FROM project_allocations pa JOIN project_ideas pi ON pi.id = pa.project_id
-             WHERE (pa.student_id = ? OR pa.team_id = ?)
-               AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS','COMPLETED')
-             ORDER BY pa.created_at DESC LIMIT 1`,
-            [req.user.id, profile.teamId || -1]
+            teamIdList.length > 0
+                ? `SELECT pa.allocation_code AS allocationCode, pa.status AS projectStatus,
+                          pa.allocation_type AS allocationType, pa.course_id AS courseId,
+                          c.course_code AS courseCode, c.title AS courseTitle,
+                          pi.title AS projectTitle, pi.project_code AS projectId
+                   FROM project_allocations pa
+                   JOIN project_ideas pi ON pi.id = pa.project_id
+                   LEFT JOIN courses c ON c.id = pa.course_id
+                   WHERE ((pa.target_type = 'STUDENT' AND pa.student_id = ?) OR (pa.target_type = 'TEAM' AND pa.team_id IN (${teamIdList.map(() => "?").join(",")})))
+                     AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS','COMPLETED')
+                   ORDER BY pa.created_at DESC`
+                : `SELECT pa.allocation_code AS allocationCode, pa.status AS projectStatus,
+                          pa.allocation_type AS allocationType, pa.course_id AS courseId,
+                          c.course_code AS courseCode, c.title AS courseTitle,
+                          pi.title AS projectTitle, pi.project_code AS projectId
+                   FROM project_allocations pa
+                   JOIN project_ideas pi ON pi.id = pa.project_id
+                   LEFT JOIN courses c ON c.id = pa.course_id
+                   WHERE pa.target_type = 'STUDENT' AND pa.student_id = ?
+                     AND pa.status IN ('ASSIGNED','PENDING_APPROVAL','IN_PROGRESS','COMPLETED')
+                   ORDER BY pa.created_at DESC`,
+            teamIdList.length > 0 ? [req.user.id, ...teamIdList] : [req.user.id]
         );
 
-        const [[members], [allocation]] = await Promise.all([
+        const [[members], [allocations]] = await Promise.all([
             membersPromise,
             allocationPromise
         ]);
+
+        const matchedAllocation =
+            requestedScopeId !== null
+                ? allocations.find((a) => Number(a.courseId || 0) === requestedScopeId) || null
+                : allocations[0] || null;
 
         profile.teamMembers = members;
         profile.isTeamLeader = profile.teamId
             ? Number(profile.leaderStudentId) === Number(req.user.id)
             : false;
-        profile.project = allocation[0] || null;
+        profile.project = matchedAllocation;
+        profile.projects = allocations;
         delete profile.leaderStudentId;
 
         res.json({
@@ -1020,14 +1113,19 @@ export const listTeams = async (req, res) => {
     try {
         const [teams] = await db.execute(
             `SELECT t.id, t.team_code AS teamCode, t.team_name AS teamName, t.batch,
+                    t.course_id AS courseId, c.course_code AS courseCode, c.title AS courseTitle,
                     t.leader_student_id AS leaderStudentId, t.assigned_faculty_id AS assignedFacultyId,
-                    l.name AS leaderName, f.name AS facultyName, COUNT(tm.student_id) AS memberCount
+                    t.max_members_override AS maxMembersOverride,
+                    l.name AS leaderName, l.section AS section,
+                    f.name AS facultyName, COUNT(tm.student_id) AS memberCount
              FROM teams t JOIN users l ON l.id=t.leader_student_id
+             LEFT JOIN courses c ON c.id = t.course_id
              LEFT JOIN users f ON f.id=t.assigned_faculty_id
              LEFT JOIN team_members tm ON tm.team_id=t.id
              GROUP BY t.id, t.team_code, t.team_name, t.batch,
-                      t.leader_student_id, t.assigned_faculty_id,
-                      l.name, f.name, t.created_at
+                      t.course_id, c.course_code, c.title,
+                      t.leader_student_id, t.assigned_faculty_id, t.max_members_override,
+                      l.name, l.section, f.name, t.created_at
              ORDER BY t.created_at DESC`
         );
 
@@ -1059,12 +1157,19 @@ export const listTeams = async (req, res) => {
             }
         }
 
-        const enrichedTeams = teams.map((team) => ({
-            ...team,
-            members: (membersByTeam[team.id] || []).sort((a, b) =>
-                a.studentId === team.leaderStudentId ? -1 : b.studentId === team.leaderStudentId ? 1 : 0
-            )
-        }));
+        const enrichedTeams = await Promise.all(
+            teams.map(async (team) => {
+                const cap = await resolveTeamCapacityLimit(team.id);
+                return {
+                    ...team,
+                    maxMembersOverride: cap.maxMembersOverride,
+                    effectiveMaxSize: cap.effectiveMaxSize,
+                    members: (membersByTeam[team.id] || []).sort((a, b) =>
+                        a.studentId === team.leaderStudentId ? -1 : b.studentId === team.leaderStudentId ? 1 : 0
+                    )
+                };
+            })
+        );
 
         res.json({
             success: true,
@@ -1086,6 +1191,7 @@ export const createTeam = async (req, res) => {
         teamName,
         teamCode,
         batch,
+        courseId = null,
         leaderStudentId,
         memberIds = [],
         assignedFacultyId = null
@@ -1098,6 +1204,18 @@ export const createTeam = async (req, res) => {
             message: "Team name, code, batch and leader are required."
         });
     }
+
+    const numericCourseId =
+        courseId !== null && courseId !== undefined && String(courseId).trim() !== ""
+            ? Number(courseId)
+            : null;
+    if (numericCourseId !== null && (!Number.isSafeInteger(numericCourseId) || numericCourseId <= 0)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid course selection."
+        });
+    }
+    const courseScopeId = numericCourseId || 0;
 
     const ids = [...new Set([Number(leaderStudentId), ...memberIds.map(Number)])];
 
@@ -1121,16 +1239,18 @@ export const createTeam = async (req, res) => {
         connection = await db.getConnection();
         await connection.beginTransaction();
 
-        const [[settings]] = await connection.query(
-            "SELECT max_team_size AS maxTeamSize FROM system_settings WHERE id=1"
-        );
-
-        if (settings && ids.length > Number(settings.maxTeamSize)) {
-            throw new Error(`Teams may contain at most ${settings.maxTeamSize} students.`);
+        if (numericCourseId) {
+            const [courseRows] = await connection.execute(
+                `SELECT id, is_active FROM courses WHERE id = ? LIMIT 1`,
+                [numericCourseId]
+            );
+            if (!courseRows.length || !courseRows[0].is_active) {
+                throw new Error("Selected course was not found or is inactive.");
+            }
         }
 
         const [students] = await connection.query(
-            `SELECT u.id, sp.batch FROM users u
+            `SELECT u.id, u.section, sp.batch FROM users u
              LEFT JOIN student_profiles sp ON sp.user_id=u.id
              WHERE u.id IN (${ids.map(() => "?").join(",")})
              AND u.role='STUDENT' FOR UPDATE`,
@@ -1141,18 +1261,33 @@ export const createTeam = async (req, res) => {
             throw new Error("Every team member must be a valid student.");
         }
 
+        const leaderStudent = students.find((s) => Number(s.id) === Number(leaderStudentId));
+        const leaderRules = await resolveEffectiveClassRules({
+            section: leaderStudent?.section,
+            connection
+        });
+        if (!leaderRules.canFormTeams) {
+            throw new Error(
+                `Section "${leaderRules.section || "Default"}" is configured for single-student projects. Team creation is disabled.`
+            );
+        }
+        if (ids.length > leaderRules.maxTeamSize) {
+            throw new Error(`Teams may contain at most ${leaderRules.maxTeamSize} students.`);
+        }
+
         if (students.some((student) => student.batch && student.batch !== batch.trim())) {
             throw new Error("All team members must belong to the selected batch.");
         }
 
         const [existingMemberships] = await connection.query(
             `SELECT student_id FROM team_members
-             WHERE student_id IN (${ids.map(() => "?").join(",")})`,
-            ids
+             WHERE course_scope_id = ?
+               AND student_id IN (${ids.map(() => "?").join(",")})`,
+            [courseScopeId, ...ids]
         );
 
         if (existingMemberships.length) {
-            throw new Error("A student is already assigned to another team.");
+            throw new Error("A selected student is already assigned to another team in this course.");
         }
 
         if (assignedFacultyId) {
@@ -1167,14 +1302,14 @@ export const createTeam = async (req, res) => {
         }
 
         const [result] = await connection.execute(
-            "INSERT INTO teams (team_code, team_name, batch, leader_student_id, assigned_faculty_id) VALUES (?, ?, ?, ?, ?)",
-            [teamCode.trim(), teamName.trim(), batch.trim(), Number(leaderStudentId), assignedFacultyId || null]
+            "INSERT INTO teams (team_code, team_name, batch, course_id, leader_student_id, assigned_faculty_id) VALUES (?, ?, ?, ?, ?, ?)",
+            [teamCode.trim(), teamName.trim(), batch.trim(), numericCourseId, Number(leaderStudentId), assignedFacultyId || null]
         );
 
         for (const studentId of ids) {
             await connection.execute(
-                "INSERT INTO team_members (team_id, student_id) VALUES (?, ?)",
-                [result.insertId, studentId]
+                "INSERT INTO team_members (team_id, student_id, course_scope_id) VALUES (?, ?, ?)",
+                [result.insertId, studentId, courseScopeId]
             );
         }
 
@@ -1186,6 +1321,16 @@ export const createTeam = async (req, res) => {
         );
 
         await connection.commit();
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_CREATED",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: result.insertId,
+            entityLabel: `${teamCode.trim()} — ${teamName.trim()}`,
+            description: `${req.user?.name || "Admin"} created team "${teamName.trim()}" (${teamCode.trim()}) with ${ids.length} member(s).`
+        });
 
         res.status(201).json({
             success: true,
@@ -1241,23 +1386,25 @@ export const addTeamMembers = async (req, res) => {
         await connection.beginTransaction();
 
         const [team] = await connection.execute(
-            "SELECT id, team_name, team_code, batch FROM teams WHERE id = ? FOR UPDATE",
+            "SELECT id, team_name, team_code, batch, course_id FROM teams WHERE id = ? FOR UPDATE",
             [teamId]
         );
 
         if (!team.length) throw new Error("Team not found.");
+        const teamCourseScopeId = Number(team[0].course_id || 0);
 
-        const [[settings]] = await connection.query(
-            "SELECT max_team_size AS maxTeamSize FROM system_settings WHERE id=1"
-        );
+        const capacity = await resolveTeamCapacityLimit(teamId, connection);
+        if (capacity.allocationMode !== "TEAM") {
+            throw new Error("This class is configured for single-student projects.");
+        }
 
         const [[current]] = await connection.query(
             "SELECT COUNT(*) AS memberCount FROM team_members WHERE team_id=?",
             [teamId]
         );
 
-        if (settings && Number(current.memberCount) + memberIds.length > Number(settings.maxTeamSize)) {
-            throw new Error(`Teams may contain at most ${settings.maxTeamSize} students.`);
+        if (Number(current.memberCount) + memberIds.length > capacity.effectiveMaxSize) {
+            throw new Error(`Teams may contain at most ${capacity.effectiveMaxSize} students.`);
         }
 
         const [students] = await connection.query(
@@ -1278,18 +1425,19 @@ export const addTeamMembers = async (req, res) => {
 
         const [alreadyAssigned] = await connection.query(
             `SELECT student_id FROM team_members
-             WHERE student_id IN (${memberIds.map(() => "?").join(",")})`,
-            memberIds
+             WHERE course_scope_id = ?
+               AND student_id IN (${memberIds.map(() => "?").join(",")})`,
+            [teamCourseScopeId, ...memberIds]
         );
 
         if (alreadyAssigned.length) {
-            throw new Error("A student is already assigned to a team.");
+            throw new Error("A student is already assigned to a team in this course.");
         }
 
         for (const studentId of memberIds) {
             await connection.execute(
-                "INSERT INTO team_members (team_id, student_id) VALUES (?, ?)",
-                [teamId, studentId]
+                "INSERT INTO team_members (team_id, student_id, course_scope_id) VALUES (?, ?, ?)",
+                [teamId, studentId, teamCourseScopeId]
             );
         }
 
@@ -1301,6 +1449,16 @@ export const addTeamMembers = async (req, res) => {
         );
 
         await connection.commit();
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_MEMBER_ADDED",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: teamId,
+            entityLabel: `${team[0].team_code} — ${team[0].team_name}`,
+            description: `${req.user?.name || "Admin"} added ${memberIds.length} member(s) to team "${team[0].team_name}" (${team[0].team_code}).`
+        });
 
         res.json({
             success: true,
@@ -1374,6 +1532,16 @@ export const removeTeamMember = async (req, res) => {
         } catch (notifErr) {
             console.error("Team removal notification failed:", notifErr.message);
         }
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_MEMBER_REMOVED",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: teamId,
+            entityLabel: `${teams[0].team_code} — ${teams[0].team_name}`,
+            description: `${req.user?.name || "Admin"} removed student #${studentId} from team "${teams[0].team_name}" (${teams[0].team_code}).`
+        });
 
         res.json({
             success: true,
@@ -1473,6 +1641,15 @@ export const updateTeamFaculty = async (req, res) => {
         );
 
         await connection.commit();
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_MENTOR_UPDATED",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: teamId,
+            entityLabel: `Team #${teamId}`,
+            description: `${req.user?.name || "Admin"} ${assignedFacultyId ? `assigned faculty #${assignedFacultyId}` : "unassigned faculty mentor"} on team #${teamId}.`
+        });
         return res.json({
             success: true,
             message: assignedFacultyId
