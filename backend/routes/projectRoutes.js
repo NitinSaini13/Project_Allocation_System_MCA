@@ -11,7 +11,7 @@ import {
     updateProjectIdea,
     updateProjectAvailability,
     updateProjectMultiTeam,
-    changeProjectStatus,
+    deleteProjectIdea,
 } from "../controllers/projectController.js";
 
 import {
@@ -26,7 +26,7 @@ const router = express.Router();
 // Lookup tags (Category / SDG / Domain) — must be BEFORE /:id.
 router.get("/lookups", authenticateUser, getProjectLookups);
 
-// List projects — all authenticated roles; STUDENT sees APPROVED only.
+// List projects — all authenticated roles.
 router.get("/", authenticateUser, getProjects);
 
 // Create project — Admin & Faculty only.
@@ -68,13 +68,13 @@ router.patch(
     updateProjectMultiTeam
 );
 
-// Approve / reject / status update — Admin & Faculty only.
-router.patch(
-    "/:id/status",
+// Soft-delete unassigned project idea — Admin & Faculty.
+router.delete(
+    "/:id",
     authenticateUser,
     authorizeRoles("ADMIN", "FACULTY"),
     doubleCsrfProtection,
-    changeProjectStatus
+    deleteProjectIdea
 );
 
 export default router;

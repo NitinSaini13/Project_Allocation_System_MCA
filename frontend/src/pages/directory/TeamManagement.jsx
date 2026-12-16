@@ -12,14 +12,17 @@ import {
 import api from "../../services/authService";
 import { getDirectory, updateTeamFaculty } from "../../services/directoryService";
 import { getSystemSettings } from "../../services/adminAnalyticsService";
+import { getMyCourses } from "../../services/sectionService";
 
 const fetchTeamsBundle = async () => {
-    const [teamsRes, studentsRes, facultyRes, settingsRes] = await Promise.all([
-        api.get("/users/teams"),
-        getDirectory("STUDENT", { limit: 100 }),
-        getDirectory("FACULTY", { limit: 100 }),
-        getSystemSettings().catch(() => ({ settings: null })),
-    ]);
+    const [teamsRes, studentsRes, facultyRes, settingsRes, coursesRes] =
+        await Promise.all([
+            api.get("/users/teams"),
+            getDirectory("STUDENT", { limit: 100 }),
+            getDirectory("FACULTY", { limit: 100 }),
+            getSystemSettings().catch(() => ({ settings: null })),
+            getMyCourses().catch(() => ({ courses: [] })),
+        ]);
 
     // Backend /admin/settings returns a singleton object; handle arrays defensively.
     const settings = settingsRes?.settings;
@@ -32,6 +35,7 @@ const fetchTeamsBundle = async () => {
         teams: teamsRes.data?.teams || [],
         students: studentsRes.users || [],
         faculty: facultyRes.users || [],
+        courses: coursesRes?.courses || [],
         maxTeamSize: Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : null,
     };
 };
@@ -40,6 +44,7 @@ export default function TeamManagement() {
     const [teams, setTeams] = useState([]);
     const [students, setStudents] = useState([]);
     const [faculty, setFaculty] = useState([]);
+    const [courses, setCourses] = useState([]);
     const [maxTeamSize, setMaxTeamSize] = useState(4);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -48,6 +53,7 @@ export default function TeamManagement() {
 
     const [search, setSearch] = useState("");
     const [batchFilter, setBatchFilter] = useState("");
+    const [courseFilter, setCourseFilter] = useState("");
 
     // Create Team Modal state
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -55,6 +61,7 @@ export default function TeamManagement() {
         teamName: "",
         teamCode: "",
         batch: "2025-27",
+        courseId: "",
         leaderStudentId: "",
         assignedFacultyId: "",
         memberIds: [],
@@ -71,6 +78,7 @@ export default function TeamManagement() {
             setTeams(bundle.teams);
             setStudents(bundle.students);
             setFaculty(bundle.faculty);
+            setCourses(bundle.courses);
             if (bundle.maxTeamSize) {
                 setMaxTeamSize(bundle.maxTeamSize);
             }
@@ -89,6 +97,7 @@ export default function TeamManagement() {
                 setTeams(bundle.teams);
                 setStudents(bundle.students);
                 setFaculty(bundle.faculty);
+                setCourses(bundle.courses);
                 if (bundle.maxTeamSize) {
                     setMaxTeamSize(bundle.maxTeamSize);
                 }
@@ -107,14 +116,33 @@ export default function TeamManagement() {
 
     const assignedStudentIds = useMemo(() => {
         const set = new Set();
-        for (const team of teams) {
+        const scopedTeams = courseFilter
+            ? teams.filter((t) => String(t.courseId || "") === String(courseFilter))
+            : teams;
+        for (const team of scopedTeams) {
             set.add(Number(team.leaderStudentId));
             for (const m of team.members || []) {
                 set.add(Number(m.studentId));
             }
         }
         return set;
-    }, [teams]);
+    }, [teams, courseFilter]);
+
+    const getAssignedIdsForCourse = useCallback(
+        (targetCourseId) => {
+            const scopeNum = Number(targetCourseId || 0);
+            const set = new Set();
+            for (const team of teams) {
+                if (Number(team.courseId || 0) !== scopeNum) continue;
+                set.add(Number(team.leaderStudentId));
+                for (const m of team.members || []) {
+                    set.add(Number(m.studentId));
+                }
+            }
+            return set;
+        },
+        [teams]
+    );
 
     const availableBatches = useMemo(() => {
         const set = new Set();
@@ -128,32 +156,43 @@ export default function TeamManagement() {
         const q = search.trim().toLowerCase();
         return teams.filter((team) => {
             if (batchFilter && team.batch !== batchFilter) return false;
+            if (
+                courseFilter &&
+                String(team.courseId || "") !== String(courseFilter)
+            ) {
+                return false;
+            }
             if (!q) return true;
             return (
                 (team.teamName || "").toLowerCase().includes(q) ||
                 (team.teamCode || "").toLowerCase().includes(q) ||
                 (team.leaderName || "").toLowerCase().includes(q) ||
-                (team.facultyName || "").toLowerCase().includes(q)
+                (team.facultyName || "").toLowerCase().includes(q) ||
+                (team.courseCode || "").toLowerCase().includes(q)
             );
         });
-    }, [teams, search, batchFilter]);
+    }, [teams, search, batchFilter, courseFilter]);
 
     const unassignedForCreate = useMemo(() => {
+        const assignedInCourse = getAssignedIdsForCourse(createForm.courseId);
         return students.filter(
             (s) =>
-                !assignedStudentIds.has(Number(s.id)) &&
+                !assignedInCourse.has(Number(s.id)) &&
                 (!createForm.batch || s.batch === createForm.batch)
         );
-    }, [students, assignedStudentIds, createForm.batch]);
+    }, [students, getAssignedIdsForCourse, createForm.courseId, createForm.batch]);
 
     const unassignedForAddModal = useMemo(() => {
         if (!addMembersTarget) return [];
+        const assignedInCourse = getAssignedIdsForCourse(
+            addMembersTarget.courseId
+        );
         return students.filter(
             (s) =>
-                !assignedStudentIds.has(Number(s.id)) &&
+                !assignedInCourse.has(Number(s.id)) &&
                 (!addMembersTarget.batch || s.batch === addMembersTarget.batch)
         );
-    }, [students, assignedStudentIds, addMembersTarget]);
+    }, [students, getAssignedIdsForCourse, addMembersTarget]);
 
     const openCreateModal = () => {
         const nextNum = teams.length + 1;
@@ -161,6 +200,7 @@ export default function TeamManagement() {
             teamName: "",
             teamCode: `MCA-T${String(nextNum).padStart(2, "0")}`,
             batch: availableBatches[0] || "2025-27",
+            courseId: courseFilter || (courses[0]?.id ? String(courses[0].id) : ""),
             leaderStudentId: "",
             assignedFacultyId: "",
             memberIds: [],
@@ -198,6 +238,7 @@ export default function TeamManagement() {
                 teamName: createForm.teamName.trim(),
                 teamCode: createForm.teamCode.trim(),
                 batch: createForm.batch.trim(),
+                courseId: createForm.courseId ? Number(createForm.courseId) : null,
                 leaderStudentId: Number(createForm.leaderStudentId),
                 memberIds: createForm.memberIds.filter(
                     (id) => id !== Number(createForm.leaderStudentId)
@@ -224,9 +265,10 @@ export default function TeamManagement() {
     const toggleAdditionalMember = (studentId) => {
         if (!addMembersTarget) return;
         const idNum = Number(studentId);
+        const effectiveCap = Number(addMembersTarget.effectiveMaxSize || maxTeamSize);
         const remainingSlots = Math.max(
             0,
-            maxTeamSize - Number(addMembersTarget.memberCount || 0)
+            effectiveCap - Number(addMembersTarget.memberCount || 0)
         );
         setSelectedAdditionalIds((prev) => {
             if (prev.includes(idNum)) return prev.filter((id) => id !== idNum);
@@ -307,7 +349,7 @@ export default function TeamManagement() {
                             Team Management
                         </h1>
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-[#EDF3FF] px-3 py-0.5 text-xs font-semibold text-[#23418F]">
-                            Max Team Size: {maxTeamSize} · 1 Team / Student
+                            Max Team Size: {maxTeamSize} · 1 Team / Student / Course
                         </span>
                     </div>
                     <p className="mt-1 text-sm text-slate-500">
@@ -395,6 +437,22 @@ export default function TeamManagement() {
                         ))}
                     </select>
 
+                    {courses.length > 0 && (
+                        <select
+                            aria-label="Filter teams by course"
+                            value={courseFilter}
+                            onChange={(e) => setCourseFilter(e.target.value)}
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-[#0A4FD8]"
+                        >
+                            <option value="">All Courses</option>
+                            {courses.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                    {c.courseCode} — {c.title}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+
                     <button
                         type="button"
                         onClick={reloadData}
@@ -435,14 +493,22 @@ export default function TeamManagement() {
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                                 {filteredTeams.map((team) => {
+                                    const teamCap = Number(team.effectiveMaxSize || maxTeamSize);
                                     const canAddMore =
-                                        Number(team.memberCount || 0) < maxTeamSize;
+                                        Number(team.memberCount || 0) < teamCap;
                                     return (
                                         <tr key={team.id} className="align-top hover:bg-slate-50/70">
                                             <td className="px-4 py-3.5">
-                                                <span className="inline-block rounded-md bg-[#EDF3FF] px-2 py-0.5 font-mono text-xs font-semibold text-[#23418F]">
-                                                    {team.teamCode}
-                                                </span>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span className="inline-block rounded-md bg-[#EDF3FF] px-2 py-0.5 font-mono text-xs font-semibold text-[#23418F]">
+                                                        {team.teamCode}
+                                                    </span>
+                                                    {team.courseCode && (
+                                                        <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                                                            {team.courseCode}
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <p className="mt-1 font-semibold text-slate-900">
                                                     {team.teamName}
                                                 </p>
@@ -474,7 +540,12 @@ export default function TeamManagement() {
                                             </td>
                                             <td className="px-4 py-3.5">
                                                 <p className="mb-1.5 text-xs font-semibold text-slate-500">
-                                                    {team.memberCount} / {maxTeamSize} Members
+                                                    {team.memberCount} / {teamCap} Members
+                                                    {team.maxMembersOverride ? (
+                                                        <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                                            Custom Limit
+                                                        </span>
+                                                    ) : null}
                                                 </p>
                                                 <div className="flex flex-wrap gap-1.5">
                                                     {(team.members || []).map((member) => {
@@ -550,7 +621,7 @@ export default function TeamManagement() {
                                     Create Student Team
                                 </h2>
                                 <p className="mt-0.5 text-xs text-slate-500">
-                                    All members must belong to the same batch and not belong to any other team (Max {maxTeamSize} members).
+                                    All members must belong to the same batch and not belong to another team in the same course (Max {maxTeamSize} members).
                                 </p>
                             </div>
                             <button
@@ -604,6 +675,33 @@ export default function TeamManagement() {
                             </div>
 
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                {courses.length > 0 && (
+                                    <div className="sm:col-span-2">
+                                        <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                                            Course
+                                        </label>
+                                        <select
+                                            value={createForm.courseId}
+                                            onChange={(e) =>
+                                                setCreateForm((p) => ({
+                                                    ...p,
+                                                    courseId: e.target.value,
+                                                    leaderStudentId: "",
+                                                    memberIds: [],
+                                                }))
+                                            }
+                                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#0A4FD8]"
+                                        >
+                                            <option value="">General (No specific course)</option>
+                                            {courses.map((c) => (
+                                                <option key={c.id} value={c.id}>
+                                                    {c.courseCode} — {c.title}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
                                         Batch *
@@ -775,7 +873,8 @@ export default function TeamManagement() {
                                     {addMembersTarget.teamName} · Batch {addMembersTarget.batch} ·{" "}
                                     {Math.max(
                                         0,
-                                        maxTeamSize - Number(addMembersTarget.memberCount || 0)
+                                        Number(addMembersTarget.effectiveMaxSize ?? maxTeamSize) -
+                                            Number(addMembersTarget.memberCount || 0)
                                     )}{" "}
                                     slot(s) left
                                 </p>
@@ -802,7 +901,8 @@ export default function TeamManagement() {
                                         );
                                         const remainingSlots = Math.max(
                                             0,
-                                            maxTeamSize - Number(addMembersTarget.memberCount || 0)
+                                            Number(addMembersTarget.effectiveMaxSize ?? maxTeamSize) -
+                                                Number(addMembersTarget.memberCount || 0)
                                         );
                                         const disabled =
                                             !checked &&

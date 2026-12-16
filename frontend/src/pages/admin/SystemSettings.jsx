@@ -15,9 +15,11 @@ import {
     updateSystemSettings,
 } from "../../services/adminAnalyticsService";
 import { broadcastAnnouncement } from "../../services/notificationService";
+import { useAuth } from "../../context/AuthContext";
 import formatStatusLabel from "../../utils/formatLabel";
 
 function SystemSettings() {
+    const { refreshPortalRules } = useAuth();
     const [loading, setLoading] = useState(true);
     const [savingSettings, setSavingSettings] = useState(false);
     const [sendingBroadcast, setSendingBroadcast] = useState(false);
@@ -30,6 +32,7 @@ function SystemSettings() {
         project_coordinator: "",
         selection_deadline: "",
         max_team_size: 4,
+        allocation_mode: "TEAM",
         team_invitation_expiry_hours: 72,
         allow_student_self_selection: true,
         require_faculty_approval: false,
@@ -67,6 +70,7 @@ function SystemSettings() {
                         selection_deadline:
                             settingsRes.settings.selection_deadline || "",
                         max_team_size: settingsRes.settings.max_team_size || 4,
+                        allocation_mode: settingsRes.settings.allocation_mode || "TEAM",
                         team_invitation_expiry_hours:
                             settingsRes.settings.team_invitation_expiry_hours || 72,
                         allow_student_self_selection: Boolean(
@@ -101,11 +105,16 @@ function SystemSettings() {
             setFeedback({ type: "", text: "" });
             const res = await updateSystemSettings({
                 ...settingsForm,
-                max_team_size: Number(settingsForm.max_team_size),
+                max_team_size:
+                    settingsForm.allocation_mode === "INDIVIDUAL"
+                        ? 1
+                        : Number(settingsForm.max_team_size),
+                allocation_mode: settingsForm.allocation_mode || "TEAM",
                 team_invitation_expiry_hours: Number(
                     settingsForm.team_invitation_expiry_hours || 72
                 ),
             });
+            await refreshPortalRules();
             setFeedback({
                 type: "success",
                 text: res.message || "System settings saved successfully.",
@@ -328,20 +337,48 @@ function SystemSettings() {
 
                         <div>
                             <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                Global Allocation Mode
+                            </label>
+                            <select
+                                value={settingsForm.allocation_mode}
+                                onChange={(e) =>
+                                    setSettingsForm({
+                                        ...settingsForm,
+                                        allocation_mode: e.target.value,
+                                        max_team_size:
+                                            e.target.value === "INDIVIDUAL"
+                                                ? 1
+                                                : Math.max(Number(settingsForm.max_team_size || 4), 2),
+                                    })
+                                }
+                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#23418F]"
+                            >
+                                <option value="TEAM">In Teams (Team Leaders Enabled)</option>
+                                <option value="INDIVIDUAL">Single Person (No Teams / No Team Leaders)</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="mb-1 block text-xs font-semibold text-slate-700">
                                 Max Team Size
                             </label>
                             <input
                                 type="number"
-                                min={1}
+                                min={settingsForm.allocation_mode === "INDIVIDUAL" ? 1 : 2}
                                 max={10}
-                                value={settingsForm.max_team_size}
+                                disabled={settingsForm.allocation_mode === "INDIVIDUAL"}
+                                value={
+                                    settingsForm.allocation_mode === "INDIVIDUAL"
+                                        ? 1
+                                        : settingsForm.max_team_size
+                                }
                                 onChange={(e) =>
                                     setSettingsForm({
                                         ...settingsForm,
                                         max_team_size: e.target.value,
                                     })
                                 }
-                                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-[#23418F]"
+                                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-[#23418F] disabled:bg-slate-100 disabled:text-slate-400"
                                 required
                             />
                         </div>
@@ -374,7 +411,7 @@ function SystemSettings() {
                                     Allow Student Self-Selection
                                 </p>
                                 <p className="text-xs text-slate-500">
-                                    Students can select approved ideas directly from the marketplace
+                                    Students can select ideas directly from the marketplace
                                 </p>
                             </div>
                             <input

@@ -1,20 +1,19 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import {
     getProjects,
     getLookupTags,
     createProject,
     updateProject,
-    updateProjectStatus,
     updateProjectAvailability,
     updateProjectMultiTeam,
+    deleteProject,
 } from "../../services/projectService";
 import ProjectFilters from "../../components/project-ideas/ProjectFilters";
 import ProjectManagementTable from "../../components/project-ideas/ProjectManagementTable";
 import ProjectFormModal from "../../components/project-ideas/ProjectFormModal";
 import ProjectDetailsModal from "../../components/project-ideas/ProjectDetailsModal";
-import StudentIdeasModerationTable from "../../components/project-ideas/StudentIdeasModerationTable";
 import ConfirmModal from "../../components/project-ideas/ConfirmModal";
 import Pagination from "../../components/project-ideas/Pagination";
 import Toast from "../../components/project-ideas/Toast";
@@ -27,14 +26,16 @@ const EMPTY_FILTERS = {
     sdg_id: "",
     domain_id: "",
     difficulty: "",
-    approval_status: "",
 };
 
 const isAdminRole = (role) => role === "ADMIN";
-const PAGE_LIMIT_BY_ROLE = { ADMIN: 6, FACULTY: 10 };
+const PAGE_LIMIT = 10;
 
 function ProjectManagement({ role }) {
-    const { user } = useAuth();
+    const { user, portalRules, refreshPortalRules } = useAuth();
+    const hasAssignedSection =
+        role === "ADMIN" || Boolean(portalRules?.assignedSections?.length);
+    const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const contributorTypeParam = searchParams.get("contributor_type") || "";
     const basePath = `/${role.toLowerCase()}/projects`;
@@ -47,12 +48,11 @@ function ProjectManagement({ role }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
-    const [activeTab, setActiveTab] = useState("CATALOG");
     const [formOpen, setFormOpen] = useState(false);
     const [viewingProject, setViewingProject] = useState(null);
     const [editingProject, setEditingProject] = useState(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
     const [formLoading, setFormLoading] = useState(false);
-    const [statusAction, setStatusAction] = useState(null); // { project, nextStatus }
     const [actionLoadingId, setActionLoadingId] = useState(null);
     const [toast, setToast] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
@@ -68,7 +68,7 @@ function ProjectManagement({ role }) {
                     ...filters,
                     contributor_type: contributorTypeParam,
                     page,
-                    limit: PAGE_LIMIT_BY_ROLE[role] || 10,
+                    limit: PAGE_LIMIT,
                     role: user?.role,
                 });
 
@@ -96,6 +96,12 @@ function ProjectManagement({ role }) {
             .then((res) => setLookups(res.data || { categories: [], sdgs: [], domains: [] }))
             .catch(() => setLookups({ categories: [], sdgs: [], domains: [] }));
     }, []);
+
+    useEffect(() => {
+        if (role === "FACULTY") {
+            refreshPortalRules();
+        }
+    }, [role, refreshPortalRules]);
 
     const handleFilterChange = (field, value) => {
         if (field === "contributor_type") {
@@ -129,7 +135,7 @@ function ProjectManagement({ role }) {
                     contributor_name: user?.name || "Current User",
                     contributor_id: user?.id,
                 });
-                showToast("Project submitted for approval.");
+                showToast("Project saved to project idea directory.");
             }
 
             setFormOpen(false);
@@ -153,7 +159,13 @@ function ProjectManagement({ role }) {
     const handleAvailabilityChange = async (project, availabilityStatus) => {
         try {
             setActionLoadingId(project.id);
-            await updateProjectAvailability(project.id, availabilityStatus);
+            const response = await updateProjectAvailability(project.id, availabilityStatus);
+            const updatedProject = response?.data;
+            setViewingProject((prev) =>
+                prev && prev.id === project.id
+                    ? updatedProject || { ...prev, availability_status: availabilityStatus }
+                    : prev
+            );
             showToast(`"${project.title}" marked as ${formatStatusLabel(availabilityStatus)}.`);
             setLoading(true);
             setReloadKey((k) => k + 1);
@@ -169,7 +181,13 @@ function ProjectManagement({ role }) {
     const handleMultiTeamToggle = async (project, allowMultipleTeams) => {
         try {
             setActionLoadingId(project.id);
-            await updateProjectMultiTeam(project.id, allowMultipleTeams);
+            const response = await updateProjectMultiTeam(project.id, allowMultipleTeams);
+            const updatedProject = response?.data;
+            setViewingProject((prev) =>
+                prev && prev.id === project.id
+                    ? updatedProject || { ...prev, allow_multiple_teams: allowMultipleTeams }
+                    : prev
+            );
             showToast(
                 allowMultipleTeams
                     ? `Multi-team assignment enabled for "${project.title}".`
@@ -187,24 +205,23 @@ function ProjectManagement({ role }) {
         }
     };
 
-    const handleStatusConfirm = async () => {
-        if (!statusAction) return;
-        const { project, nextStatus } = statusAction;
-
+    const handleConfirmDelete = async () => {
+        if (!deleteTarget) return;
         try {
-            setActionLoadingId(project.id);
-            await updateProjectStatus(project.id, nextStatus);
-            showToast(
-                nextStatus === "APPROVED"
-                    ? `"${project.title}" approved.`
-                    : `"${project.title}" rejected.`
-            );
-            setStatusAction(null);
-            setViewingProject(null);
+            setActionLoadingId(deleteTarget.id);
+            await deleteProject(deleteTarget.id);
+            showToast(`Project idea "${deleteTarget.title}" deleted.`);
+            if (viewingProject?.id === deleteTarget.id) {
+                setViewingProject(null);
+            }
+            setDeleteTarget(null);
             setLoading(true);
             setReloadKey((k) => k + 1);
         } catch (err) {
-            showToast(err.response?.data?.message || err.message || "Unable to update status.", "error");
+            showToast(
+                err.response?.data?.message || err.message || "Unable to delete project.",
+                "error"
+            );
         } finally {
             setActionLoadingId(null);
         }
@@ -216,124 +233,75 @@ function ProjectManagement({ role }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h1 className="text-[22px] font-bold tracking-tight text-slate-900">
-                        {contributorTypeParam === "ALUMNI"
-                            ? "Alumni Submitted Project Ideas"
-                            : "Project Ideas"}
+                        Project Ideas
                     </h1>
                     <p className="mt-0.5 text-[13px] text-slate-500">
-                        {contributorTypeParam === "ALUMNI"
-                            ? "Showing only project proposals submitted by alumni mentors."
-                            : isAdminRole(role)
-                              ? "Review, approve and manage department project ideas."
-                              : "Faculty view · submit, review and manage project proposals."}
+                        Manage and organize project ideas across students, faculty, alumni, and admin.
                     </p>
                 </div>
-                {activeTab === "CATALOG" && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setEditingProject(null);
-                            setFormOpen(true);
-                        }}
-                        className="flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2.5 text-[13px] font-semibold text-white transition hover:bg-[#172e6e]"
-                    >
-                        <Plus size={16} />
-                        Add Project
-                    </button>
+                <button
+                    type="button"
+                    onClick={() => {
+                        setEditingProject(null);
+                        setFormOpen(true);
+                    }}
+                    className="flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2.5 text-[13px] font-semibold text-white transition hover:bg-[#172e6e]"
+                >
+                    <Plus size={16} />
+                    Add Project
+                </button>
+            </div>
+
+            {/* Unified Filters + Table + Pagination */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="p-4">
+                    <ProjectFilters
+                        filters={{ ...filters, contributor_type: contributorTypeParam }}
+                        onFilterChange={handleFilterChange}
+                        lookups={lookups}
+                        compact
+                        showContributorType={false}
+                    />
+                </div>
+
+                {loading ? (
+                    <div className="flex items-center justify-center gap-2 border-t border-slate-100 px-6 py-20 text-slate-500">
+                        <Loader2 size={18} className="animate-spin" />
+                        <span className="text-[13px]">Loading projects...</span>
+                    </div>
+                ) : error ? (
+                    <div className="border-t border-slate-100 px-6 py-16 text-center">
+                        <FolderOpen size={28} className="mx-auto text-slate-300" />
+                        <p className="mt-2 text-[14px] font-semibold text-slate-700">{error}</p>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setLoading(true);
+                                setReloadKey((k) => k + 1);
+                            }}
+                            className="mt-3 rounded-lg border border-slate-200 px-4 py-2 text-[12.5px] font-semibold text-[#1E3A8A] transition hover:bg-slate-50"
+                        >
+                            Retry
+                        </button>
+                    </div>
+                ) : (
+                    <>
+                        <ProjectManagementTable
+                            projects={projects}
+                            basePath={basePath}
+                            role={role}
+                            currentUserId={user?.id}
+                            hasAssignedSection={hasAssignedSection}
+                            onView={setViewingProject}
+                            onEdit={(project) => {
+                                setEditingProject(project);
+                                setFormOpen(true);
+                            }}
+                        />
+                        <Pagination pagination={pagination} onPageChange={handlePageChange} />
+                    </>
                 )}
             </div>
-
-            {/* Section Tabs: Department Catalog vs Independent Student Ideas */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
-                <button
-                    type="button"
-                    onClick={() => setActiveTab("CATALOG")}
-                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                        activeTab === "CATALOG"
-                            ? "bg-[#1E3A8A] text-white shadow-xs"
-                            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                >
-                    Department Project Catalog
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setActiveTab("STUDENT_IDEAS")}
-                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                        activeTab === "STUDENT_IDEAS"
-                            ? "bg-[#1E3A8A] text-white shadow-xs"
-                            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                >
-                    Student Submitted Ideas
-                </button>
-            </div>
-
-            {activeTab === "STUDENT_IDEAS" ? (
-                <StudentIdeasModerationTable onToast={showToast} />
-            ) : (
-                <>
-                    {/* Filters + Table + Pagination */}
-                    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                        <div className="p-4">
-                            <ProjectFilters
-                                filters={{ ...filters, contributor_type: contributorTypeParam }}
-                                onFilterChange={handleFilterChange}
-                                lookups={lookups}
-                                compact={isAdminRole(role)}
-                                showApprovalStatus={!isAdminRole(role)}
-                                showContributorType={!isAdminRole(role)}
-                            />
-                        </div>
-
-                        {loading ? (
-                            <div className="flex items-center justify-center gap-2 border-t border-slate-100 px-6 py-20 text-slate-500">
-                                <Loader2 size={18} className="animate-spin" />
-                                <span className="text-[13px]">Loading projects...</span>
-                            </div>
-                        ) : error ? (
-                            <div className="border-t border-slate-100 px-6 py-16 text-center">
-                                <FolderOpen size={28} className="mx-auto text-slate-300" />
-                                <p className="mt-2 text-[14px] font-semibold text-slate-700">{error}</p>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setLoading(true);
-                                        setReloadKey((k) => k + 1);
-                                    }}
-                                    className="mt-3 rounded-lg border border-slate-200 px-4 py-2 text-[12.5px] font-semibold text-[#1E3A8A] transition hover:bg-slate-50"
-                                >
-                                    Retry
-                                </button>
-                            </div>
-                        ) : (
-                            <>
-                                <ProjectManagementTable
-                                    projects={projects}
-                                    basePath={basePath}
-                                    role={role}
-                                    currentUserId={user?.id}
-                                    onView={setViewingProject}
-                                    onEdit={(project) => {
-                                        setEditingProject(project);
-                                        setFormOpen(true);
-                                    }}
-                                    onAvailabilityChange={handleAvailabilityChange}
-                                    onMultiTeamToggle={handleMultiTeamToggle}
-                                    onApprove={(project) =>
-                                        setStatusAction({ project, nextStatus: "APPROVED" })
-                                    }
-                                    onReject={(project) =>
-                                        setStatusAction({ project, nextStatus: "REJECTED" })
-                                    }
-                                    actionLoadingId={actionLoadingId}
-                                />
-                                <Pagination pagination={pagination} onPageChange={handlePageChange} />
-                            </>
-                        )}
-                    </div>
-                </>
-            )}
 
             {/* Modals & Toast */}
             <ProjectDetailsModal
@@ -341,19 +309,35 @@ function ProjectManagement({ role }) {
                 project={viewingProject}
                 role={role}
                 currentUserId={user?.id}
+                hasAssignedSection={hasAssignedSection}
                 onClose={() => setViewingProject(null)}
                 onEdit={(project) => {
                     setViewingProject(null);
                     setEditingProject(project);
                     setFormOpen(true);
                 }}
-                onApprove={(project) =>
-                    setStatusAction({ project, nextStatus: "APPROVED" })
-                }
-                onReject={(project) =>
-                    setStatusAction({ project, nextStatus: "REJECTED" })
-                }
+                onDelete={(project) => setDeleteTarget(project)}
+                onAssign={(project) => {
+                    setViewingProject(null);
+                    navigate(`/${role.toLowerCase()}/assignments?projectId=${project.id}`);
+                }}
+                onMultiTeamToggle={handleMultiTeamToggle}
+                onAvailabilityChange={isAdminRole(role) ? handleAvailabilityChange : undefined}
                 actionLoading={actionLoadingId === viewingProject?.id}
+            />
+
+            <ConfirmModal
+                open={Boolean(deleteTarget)}
+                title="Delete project idea?"
+                message={
+                    deleteTarget
+                        ? `Are you sure you want to delete "${deleteTarget.title}" (${deleteTarget.project_code})? This action will be recorded in the Admin Activity Logs.`
+                        : ""
+                }
+                confirmLabel="Delete Project"
+                loading={actionLoadingId === deleteTarget?.id}
+                onConfirm={handleConfirmDelete}
+                onCancel={() => setDeleteTarget(null)}
             />
 
             <ProjectFormModal
@@ -366,29 +350,6 @@ function ProjectManagement({ role }) {
                     setEditingProject(null);
                 }}
                 loading={formLoading}
-            />
-
-            <ConfirmModal
-                open={Boolean(statusAction)}
-                title={
-                    statusAction?.nextStatus === "APPROVED"
-                        ? "Approve project?"
-                        : "Reject project?"
-                }
-                message={
-                    statusAction?.nextStatus === "APPROVED"
-                        ? `"${statusAction?.project.title}" will become visible to students for selection.`
-                        : `"${statusAction?.project.title}" will be marked as rejected and hidden from students.`
-                }
-                confirmLabel={statusAction?.nextStatus === "APPROVED" ? "Approve" : "Reject"}
-                confirmStyle={
-                    statusAction?.nextStatus === "APPROVED"
-                        ? "bg-emerald-600 hover:bg-emerald-700"
-                        : "bg-red-600 hover:bg-red-700"
-                }
-                loading={actionLoadingId !== null}
-                onConfirm={handleStatusConfirm}
-                onCancel={() => setStatusAction(null)}
             />
 
             <Toast toast={toast} onClose={() => setToast(null)} />

@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS faculty_profiles (
     room_no VARCHAR(32) NULL,
     extension_no VARCHAR(16) NULL,
     max_supervision_limit INT NOT NULL DEFAULT 10,
+    evaluation_mode ENUM('MARKS', 'GRADES') NOT NULL DEFAULT 'MARKS',
+    default_max_marks DECIMAL(6,2) NOT NULL DEFAULT 100.00,
     CONSTRAINT fk_fp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -63,8 +65,10 @@ CREATE TABLE IF NOT EXISTS teams (
     team_code VARCHAR(32) NOT NULL UNIQUE,
     team_name VARCHAR(100) NOT NULL,
     batch VARCHAR(16) NOT NULL,
+    course_id BIGINT NULL,
     leader_student_id BIGINT NOT NULL,
     assigned_faculty_id BIGINT NULL,
+    max_members_override TINYINT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_teams_leader FOREIGN KEY (leader_student_id) REFERENCES users(id),
     CONSTRAINT fk_teams_faculty FOREIGN KEY (assigned_faculty_id) REFERENCES users(id) ON DELETE SET NULL
@@ -74,9 +78,11 @@ CREATE TABLE IF NOT EXISTS teams (
 CREATE TABLE IF NOT EXISTS team_members (
     team_id BIGINT NOT NULL,
     student_id BIGINT NOT NULL,
+    course_scope_id BIGINT NOT NULL DEFAULT 0,
     joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (team_id, student_id),
-    UNIQUE KEY uq_team_members_student (student_id),
+    INDEX idx_tm_student (student_id),
+    UNIQUE KEY uq_tm_student_course (student_id, course_scope_id),
     CONSTRAINT fk_tm_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE,
     CONSTRAINT fk_tm_student FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -119,7 +125,7 @@ CREATE TABLE IF NOT EXISTS project_ideas (
     sdg_id INT NULL,
     domain_id INT NULL,
     difficulty ENUM('EASY', 'INTERMEDIATE', 'ADVANCED') NOT NULL DEFAULT 'INTERMEDIATE',
-    approval_status ENUM('PENDING_REVIEW', 'APPROVED', 'REJECTED') NOT NULL DEFAULT 'PENDING_REVIEW',
+    approval_status ENUM('PENDING_REVIEW', 'APPROVED', 'REJECTED') NOT NULL DEFAULT 'APPROVED',
     availability_status ENUM('AVAILABLE', 'FACULTY_ASSIGNED', 'SELECTED') NOT NULL DEFAULT 'AVAILABLE',
     allow_multiple_teams BOOLEAN NOT NULL DEFAULT TRUE,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -144,6 +150,7 @@ CREATE TABLE IF NOT EXISTS project_allocations (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     allocation_code VARCHAR(32) NOT NULL UNIQUE,
     project_id BIGINT NOT NULL,
+    course_id BIGINT NULL,
     target_type ENUM('TEAM', 'STUDENT') NOT NULL,
     team_id BIGINT NULL,
     student_id BIGINT NULL,
@@ -175,8 +182,15 @@ CREATE TABLE IF NOT EXISTS allocation_milestones (
     due_date DATE NULL,
     completed_at DATE NULL,
     status ENUM('COMPLETED', 'CURRENT', 'UPCOMING') NOT NULL DEFAULT 'UPCOMING',
+    marks_obtained DECIMAL(6,2) NULL,
+    max_marks DECIMAL(6,2) NULL,
+    grade VARCHAR(16) NULL,
+    evaluation_remarks VARCHAR(500) NULL,
+    evaluated_by BIGINT NULL,
+    evaluated_at DATETIME NULL,
     UNIQUE KEY uq_am_stage (allocation_id, stage_order),
-    CONSTRAINT fk_am_allocation FOREIGN KEY (allocation_id) REFERENCES project_allocations(id) ON DELETE CASCADE
+    CONSTRAINT fk_am_allocation FOREIGN KEY (allocation_id) REFERENCES project_allocations(id) ON DELETE CASCADE,
+    CONSTRAINT fk_am_evaluated_by FOREIGN KEY (evaluated_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 13. Student Concerns & Project Change Requests
@@ -218,6 +232,7 @@ CREATE TABLE IF NOT EXISTS system_settings (
     project_coordinator VARCHAR(150) NOT NULL DEFAULT 'Dr. Rajeev Saxena',
     selection_deadline DATE NULL,
     max_team_size TINYINT NOT NULL DEFAULT 4,
+    allocation_mode ENUM('TEAM', 'INDIVIDUAL') NOT NULL DEFAULT 'TEAM',
     allow_student_self_selection BOOLEAN NOT NULL DEFAULT TRUE,
     require_faculty_approval BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP

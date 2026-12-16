@@ -1,6 +1,7 @@
 
 import {
     createContext,
+    useCallback,
     useContext,
     useEffect,
     useState
@@ -10,22 +11,38 @@ import {
     getCurrentUser,
     logoutUser as logoutApi
 } from "../services/authService";
+import { getMyPortalRules } from "../services/sectionService";
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
+    const [portalRules, setPortalRules] = useState(null);
     const [loading, setLoading] = useState(true);
+
+    const refreshPortalRules = useCallback(async () => {
+        try {
+            const res = await getMyPortalRules();
+            setPortalRules(res?.rules || null);
+            return res?.rules || null;
+        } catch {
+            return null;
+        }
+    }, []);
 
     // Restore session when application loads
     useEffect(() => {
         const checkSession = async () => {
             try {
                 const response = await getCurrentUser();
-
                 setUser(response.user);
+                if (response.user) {
+                    const rulesRes = await getMyPortalRules().catch(() => null);
+                    setPortalRules(rulesRes?.rules || null);
+                }
             } catch {
                 setUser(null);
+                setPortalRules(null);
             } finally {
                 setLoading(false);
             }
@@ -37,6 +54,11 @@ export const AuthProvider = ({ children }) => {
     // Save user after successful login
     const login = (userData) => {
         setUser(userData);
+        if (userData) {
+            getMyPortalRules()
+                .then((res) => setPortalRules(res?.rules || null))
+                .catch(() => setPortalRules(null));
+        }
     };
 
     // Logout user
@@ -44,6 +66,7 @@ export const AuthProvider = ({ children }) => {
         await logoutApi();
 
         setUser(null);
+        setPortalRules(null);
     };
 
     const updateUser = (updates) => {
@@ -58,6 +81,8 @@ export const AuthProvider = ({ children }) => {
         <AuthContext.Provider
             value={{
                 user,
+                portalRules,
+                refreshPortalRules,
                 loading,
                 login,
                 logout,

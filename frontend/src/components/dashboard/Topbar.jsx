@@ -17,16 +17,19 @@ const pageTitles = {
   "/admin/students": "Student Management",
   "/admin/faculty": "Faculty Management",
   "/admin/teams": "Team Management",
+  "/admin/sections": "Courses & Sections",
   "/admin/alumni": "Alumni Management",
-  "/admin/alumni/directory": "Alumni Directory",
+  "/admin/alumni/directory": "Alumni Management",
   "/admin/assignments": "Assign Project",
   "/admin/projects": "Project Ideas",
   "/admin/allocations": "Project Allocations",
   "/admin/concerns": "Student Concerns",
-  "/admin/invitations": "Email Invitations",
+  "/admin/invitations": "Alumni Management",
   "/admin/reports": "Reports",
+  "/admin/logs": "Activity Logs",
   "/admin/settings": "System Settings",
 
+  "/faculty/class": "Class & Teams",
   "/faculty/projects": "Project Ideas",
   "/faculty/assignments": "Project Assignment",
   "/faculty/concerns": "Student Concerns",
@@ -175,8 +178,16 @@ function Topbar({ onMenuClick, isSidebarOpen = false }) {
           <Menu size={22} />
         </button>
 
-        <div className="flex min-w-0 items-center text-sm">
-          <span className="truncate font-semibold text-slate-800">{currentPage}</span>
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="truncate font-semibold text-slate-800 sm:font-normal sm:text-slate-400">
+            Project Allocation System
+          </span>
+
+          <span className="hidden text-slate-300 sm:inline">/</span>
+
+          <span className="hidden truncate font-semibold text-slate-800 sm:inline">
+            {currentPage}
+          </span>
         </div>
       </div>
 

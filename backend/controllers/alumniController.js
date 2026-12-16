@@ -21,6 +21,7 @@ import {
 
 import { isEmailConfigured, sendEmail } from "../services/emailService.js";
 import { db } from "../config/db.js";
+import { recordActivityLog } from "../services/auditLogService.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const KIET_LOGO_PATH = path.resolve(__dirname, "../../frontend/src/assets/logo.png");
@@ -857,9 +858,21 @@ export const submitAlumniProjectIdea = async (req, res) => {
             [alumni.id, token]
         );
 
+        await recordActivityLog({
+            actorName: alumni.name || "Alumni Mentor",
+            actorEmail: alumni.email || null,
+            actorRole: "ALUMNI",
+            action: "PROJECT_SUBMITTED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: project?.id,
+            entityLabel: `${project?.project_code || "PRJ"} — ${project?.title || title}`,
+            description: `${alumni.name || "Alumni"} (${alumni.email || "alumni"}) submitted project idea "${project?.title || title}".`
+        });
+
         return res.status(201).json({
             success: true,
-            message: "Project idea submitted successfully. It is pending review.",
+            message: "Project idea submitted and saved to the project idea directory.",
             data: project
         });
 

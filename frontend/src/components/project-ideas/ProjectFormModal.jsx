@@ -88,7 +88,7 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
             custom_domain: form.domain_id === "OTHER" ? form.custom_domain.trim() : undefined,
             difficulty: form.difficulty,
             tags: form.tags,
-            allow_multiple_teams: isEdit ? form.allow_multiple_teams : false,
+            allow_multiple_teams: form.allow_multiple_teams,
         });
     };
 
@@ -263,24 +263,22 @@ function ProjectFormBody({ initial, isEdit, lookups, onSubmit, onClose, loading 
                             />
                         </div>
 
-                        {isEdit && (
-                            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-                                <span>
-                                    <span className="block text-[13px] font-semibold text-slate-800">
-                                        Multi-team eligible
-                                    </span>
-                                    <span className="block text-[11px] text-slate-500">
-                                        Allow more than one team to work on this project.
-                                    </span>
+                        <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                            <span>
+                                <span className="block text-[13px] font-semibold text-slate-800">
+                                    Allow 2+ Teams (Multi-team eligible)
                                 </span>
-                                <input
-                                    type="checkbox"
-                                    checked={form.allow_multiple_teams}
-                                    onChange={(e) => setField("allow_multiple_teams", e.target.checked)}
-                                    className="h-5 w-5 cursor-pointer accent-[#23418F]"
-                                />
-                            </label>
-                        )}
+                                <span className="block text-[11px] text-slate-500">
+                                    Allow two or more teams to work on this same project.
+                                </span>
+                            </span>
+                            <input
+                                type="checkbox"
+                                checked={form.allow_multiple_teams}
+                                onChange={(e) => setField("allow_multiple_teams", e.target.checked)}
+                                className="h-5 w-5 cursor-pointer accent-[#23418F]"
+                            />
+                        </label>
                     </div>
                 </form>
 

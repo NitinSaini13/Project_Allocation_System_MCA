@@ -1,23 +1,5 @@
 import formatStatusLabel from "../../utils/formatLabel";
 
-const approvalMeta = {
-    APPROVED: {
-        cls: "bg-emerald-50 text-emerald-700",
-        dot: "bg-emerald-500",
-        label: "Approved",
-    },
-    PENDING_REVIEW: {
-        cls: "bg-amber-50 text-amber-700",
-        dot: "bg-amber-500",
-        label: "Pending Review",
-    },
-    REJECTED: {
-        cls: "bg-red-50 text-red-700",
-        dot: "bg-red-500",
-        label: "Rejected",
-    },
-};
-
 const availabilityStyles = {
     AVAILABLE: "bg-emerald-50 text-emerald-700 ring-emerald-200",
     FACULTY_ASSIGNED: "bg-sky-50 text-sky-700 ring-sky-200",
@@ -54,24 +36,6 @@ const baseBadge =
 
 const dotBadge =
     "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium whitespace-nowrap";
-
-export function ApprovalBadge({ status, contributorType }) {
-    if (contributorType === "STUDENT") {
-        return (
-            <span className={`${dotBadge} bg-indigo-50 text-[#1E3A8A]`}>
-                <span className="h-1.5 w-1.5 rounded-full bg-[#1E3A8A]" />
-                Student Idea
-            </span>
-        );
-    }
-    const meta = approvalMeta[status] || approvalMeta.PENDING_REVIEW;
-    return (
-        <span className={`${dotBadge} ${meta.cls}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-            {meta.label}
-        </span>
-    );
-}
 
 export function AvailabilityPill({ status }) {
     return (

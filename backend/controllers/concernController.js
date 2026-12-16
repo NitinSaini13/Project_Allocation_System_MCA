@@ -13,6 +13,7 @@ import {
     reassignProject,
     getConcernStats,
 } from "../services/concernService.js";
+import { recordActivityLog } from "../services/auditLogService.js";
 
 const handleError = (res, error, fallbackMessage) => {
     if (error instanceof AppError || error.name === "AppError") {
@@ -75,6 +76,16 @@ export const handleSubmitConcern = async (req, res) => {
             reasonSummary: String(reasonSummary).trim(),
             detailedExplanation: String(detailedExplanation).trim(),
             attachmentUrl: uploadedAttachmentUrl,
+        });
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "CONCERN_SUBMITTED",
+            module: "CONCERNS",
+            entityType: "STUDENT_CONCERN",
+            entityId: concern?.id,
+            entityLabel: `${concern?.concernCode || "Concern"} — ${category}`,
+            description: `${req.user?.name || "Student"} submitted a ${category} concern (${concern?.concernCode || ""}).`
         });
 
         return res.status(201).json({
@@ -168,6 +179,16 @@ export const handleReviewConcern = async (req, res) => {
             reviewNotes: reviewNotes ? String(reviewNotes).trim() : null,
         });
 
+        await recordActivityLog({
+            actor: req.user,
+            action: "CONCERN_REVIEWED",
+            module: "CONCERNS",
+            entityType: "STUDENT_CONCERN",
+            entityId: concern?.id || req.params.id,
+            entityLabel: concern?.concernCode || `#${req.params.id}`,
+            description: `${req.user?.name || req.user?.role} marked concern ${concern?.concernCode || `#${req.params.id}`} as ${upperDecision}.`
+        });
+
         return res.status(200).json({
             success: true,
             message: `Concern ${upperDecision.toLowerCase().replace("_", " ")} successfully.`,
@@ -198,6 +219,16 @@ export const handleReassignProject = async (req, res) => {
                 ? String(reassignmentReason).trim()
                 : null,
             actorUser: req.user,
+        });
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_REASSIGNED",
+            module: "CONCERNS",
+            entityType: "PROJECT_ALLOCATION",
+            entityId: result?.newAllocation?.id || req.params.id,
+            entityLabel: result?.newAllocation?.allocationCode || `Concern #${req.params.id}`,
+            description: `${req.user?.name || req.user?.role} reassigned allocation from concern #${req.params.id} to project #${newProjectId}.`
         });
 
         return res.status(200).json({

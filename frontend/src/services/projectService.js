@@ -50,19 +50,12 @@ const applyMockFilters = (projects, params = {}) => {
         domain_id,
         difficulty,
         contributor_type,
-        approval_status,
         availability_status,
-        role,
     } = params;
 
     const term = String(search).trim().toLowerCase();
 
     return projects.filter((project) => {
-        // Students only ever see approved projects.
-        if (role === "STUDENT" && project.approval_status !== "APPROVED") {
-            return false;
-        }
-
         if (term) {
             const haystack = `${project.title} ${project.project_code}`.toLowerCase();
             if (!haystack.includes(term)) return false;
@@ -73,7 +66,6 @@ const applyMockFilters = (projects, params = {}) => {
         if (domain_id && project.domain_id !== Number(domain_id)) return false;
         if (difficulty && project.difficulty !== difficulty) return false;
         if (contributor_type && project.contributor_type !== contributor_type) return false;
-        if (approval_status && project.approval_status !== approval_status) return false;
         if (availability_status && project.availability_status !== availability_status) return false;
 
         return true;
@@ -121,7 +113,7 @@ export const getProjects = async (params = {}) => {
     return response.data;
 };
 
-export const getProjectById = async (id) => {
+export const getProjectById = async (id, courseId = null) => {
     if (USE_MOCK) {
         await delay();
         const project = mockProjects.find((p) => p.id === Number(id));
@@ -139,7 +131,9 @@ export const getProjectById = async (id) => {
         };
     }
 
-    const response = await api.get(`/projects/${id}`);
+    const response = await api.get(`/projects/${id}`, {
+        params: courseId ? { courseId } : {}
+    });
     return response.data;
 };
 
@@ -192,7 +186,7 @@ export const createProject = async (payload) => {
                       })()
                     : Number(payload.domain_id),
             difficulty: payload.difficulty,
-            approval_status: "PENDING_REVIEW",
+            approval_status: "APPROVED",
             availability_status: "AVAILABLE",
             allow_multiple_teams: Boolean(
                 payload.allow_multiple_teams ?? payload.multi_team_eligible ?? false
@@ -205,7 +199,7 @@ export const createProject = async (payload) => {
 
         return {
             success: true,
-            message: "Project created successfully and is pending approval.",
+            message: "Project saved to project idea directory successfully.",
             data: enrichProject({ ...project, tags: [...project.tags] }),
         };
     }
@@ -322,35 +316,14 @@ export const updateProjectMultiTeam = async (id, allowMultipleTeams) => {
     return response.data;
 };
 
-export const updateProjectStatus = async (id, approvalStatus) => {
+export const deleteProject = async (id) => {
     if (USE_MOCK) {
         await delay(250);
-        const project = mockProjects.find((p) => p.id === Number(id));
-
-        if (!project) {
-            const error = new Error("Project not found.");
-            error.status = 404;
-            throw error;
-        }
-
-        project.approval_status = approvalStatus;
-
-        return {
-            success: true,
-            message: `Project ${
-                approvalStatus === "APPROVED"
-                    ? "approved"
-                    : approvalStatus === "REJECTED"
-                      ? "rejected"
-                      : "updated"
-            } successfully.`,
-            data: enrichProject({ ...project, tags: [...project.tags] }),
-        };
+        mockProjects = mockProjects.filter((p) => p.id !== Number(id));
+        return { success: true, message: "Project deleted." };
     }
 
-    const response = await api.patch(`/projects/${id}/status`, {
-        approval_status: approvalStatus,
-    });
+    const response = await api.delete(`/projects/${id}`);
     return response.data;
 };
 
@@ -377,7 +350,7 @@ export const getLookupTags = async () => {
 // the allocation module — it NEVER creates an allocation locally.
 // In live mode it calls the allocation contract: POST /api/allocations/student-select
 // with body { projectId } and resolves to { success, message, allocation }.
-export const selectProjectForStudent = async (projectId) => {
+export const selectProjectForStudent = async (projectId, courseId = null) => {
     if (USE_MOCK) {
         await delay(400);
 
@@ -386,12 +359,6 @@ export const selectProjectForStudent = async (projectId) => {
         if (!project) {
             const error = new Error("Project not found.");
             error.status = 404;
-            throw error;
-        }
-
-        if (project.approval_status !== "APPROVED") {
-            const error = new Error("Only approved projects can be selected.");
-            error.status = 403;
             throw error;
         }
 
@@ -418,6 +385,7 @@ export const selectProjectForStudent = async (projectId) => {
 
     const response = await api.post("/allocations/student-select", {
         projectId,
+        ...(courseId ? { courseId } : {})
     });
     return response.data;
 };

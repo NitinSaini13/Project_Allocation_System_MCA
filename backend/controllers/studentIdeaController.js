@@ -6,6 +6,7 @@ import {
     listStudentIdeas,
     updateStudentIdea
 } from "../services/studentIdeaService.js";
+import { recordActivityLog } from "../services/auditLogService.js";
 
 const handleIdeaError = (res, error, fallback) => {
     if (error instanceof StudentIdeaError) {
@@ -62,6 +63,15 @@ export const submitStudentIdea = async (req, res) => {
             studentUserId: req.user.id,
             payload: req.body || {}
         });
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_SUBMITTED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: idea?.projectId || idea?.id,
+            entityLabel: `${idea?.ideaCode || "PRJ"} — ${idea?.title || ""}`,
+            description: `${req.user?.name || "Student"} submitted project idea "${idea?.title || ""}" (${idea?.ideaCode || ""}).`
+        });
         return res.status(201).json({
             success: true,
             message: "Project idea submitted successfully.",
@@ -86,6 +96,15 @@ export const editStudentIdea = async (req, res) => {
             studentUserId: req.user.id,
             payload: req.body || {}
         });
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_UPDATED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: idea?.projectId || idea?.id,
+            entityLabel: `${idea?.ideaCode || "PRJ"} — ${idea?.title || ""}`,
+            description: `${req.user?.name || "Student"} updated project idea "${idea?.title || ""}" (${idea?.ideaCode || ""}).`
+        });
         return res.status(200).json({
             success: true,
             message: "Project idea updated successfully.",
@@ -108,6 +127,15 @@ export const removeStudentIdea = async (req, res) => {
         const removed = await deleteStudentIdea({
             ideaId,
             actorUser: req.user
+        });
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_DELETED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: removed.id,
+            entityLabel: `${removed.ideaCode} — ${removed.title}`,
+            description: `${req.user?.name || req.user?.role} deleted project idea "${removed.title}" (${removed.ideaCode}).`
         });
         return res.status(200).json({
             success: true,

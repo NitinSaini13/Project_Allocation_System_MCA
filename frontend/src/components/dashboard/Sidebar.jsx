@@ -11,7 +11,6 @@ import {
   AlertTriangle,
   History,
   ChartNoAxesColumn,
-  Mail,
   Search,
   Lightbulb,
   LogOut,
@@ -19,6 +18,7 @@ import {
   UserCheck,
   ChevronLeft,
   ChevronRight,
+  ScrollText,
   X,
 } from "lucide-react";
 
@@ -33,18 +33,20 @@ const navigation = {
     { name: "Student Management", path: "/admin/students", icon: Users },
     { name: "Faculty Management", path: "/admin/faculty", icon: GraduationCap },
     { name: "Team Management", path: "/admin/teams", icon: UsersRound },
+    { name: "Courses & Sections", path: "/admin/sections", icon: Settings },
     { name: "Alumni Management", path: "/admin/alumni", icon: UserRound },
     { name: "Project Ideas", path: "/admin/projects", icon: FolderOpen },
     { name: "Assign Project", path: "/admin/assignments", icon: UserCheck },
     { name: "Project Allocations", path: "/admin/allocations", icon: ClipboardList },
     { name: "Student Concerns", path: "/admin/concerns", icon: AlertTriangle },
-    { name: "Email Invitations", path: "/admin/invitations", icon: Mail },
     { name: "Reports", path: "/admin/reports", icon: ChartNoAxesColumn },
+    { name: "Activity Logs", path: "/admin/logs", icon: ScrollText },
     { name: "System Settings", path: "/admin/settings", icon: Settings },
   ],
 
   FACULTY: [
     { name: "Dashboard", path: "/faculty/dashboard", icon: LayoutDashboard },
+    { name: "Class & Teams", path: "/faculty/class", icon: UsersRound },
     { name: "Project Ideas", path: "/faculty/projects", icon: FolderOpen },
     { name: "Project Assignment", path: "/faculty/assignments", icon: ClipboardList },
     { name: "Student Concerns", path: "/faculty/concerns", icon: AlertTriangle },
@@ -75,7 +77,7 @@ function Sidebar({
   collapsed = false,
   onToggleCollapse,
 }) {
-  const { user, logout } = useAuth();
+  const { user, portalRules, logout } = useAuth();
   const navigate = useNavigate();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
 
@@ -94,7 +96,11 @@ function Sidebar({
 
   if (!user) return null;
 
-  const menuItems = navigation[user.role] || [];
+  const rawMenuItems = navigation[user.role] || [];
+  const menuItems =
+    user.role === "STUDENT" && portalRules?.allocationMode === "INDIVIDUAL"
+      ? rawMenuItems.filter((item) => item.path !== "/student/team")
+      : rawMenuItems;
   const roleLabel = roleLabels[user.role] || formatStatusLabel(user.role);
   const avatarSrc = resolveAvatarSrc(user.avatarUrl);
   const showAvatarImg = Boolean(avatarSrc && failedAvatarUrl !== avatarSrc);
@@ -109,6 +115,23 @@ function Sidebar({
       console.error("Logout failed:", error);
     }
   };
+
+  const renderAvatar = (sizeClass) => (
+    <div
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] font-semibold text-[#23418F] ${sizeClass}`}
+    >
+      {showAvatarImg ? (
+        <img
+          src={avatarSrc}
+          alt={user.name || "User"}
+          onError={() => setFailedAvatarUrl(avatarSrc)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        initials
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -181,55 +204,8 @@ function Sidebar({
           </div>
         )}
 
-        {/* User Information */}
-        {collapsed ? (
-          <div className="hidden justify-center px-2 py-3 lg:flex">
-            <div
-              title={`${user.name} (${roleLabel})`}
-              className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-sm font-semibold text-[#23418F]"
-            >
-              {showAvatarImg ? (
-                <img
-                  src={avatarSrc}
-                  alt={user.name || "User"}
-                  onError={() => setFailedAvatarUrl(avatarSrc)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                initials
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="px-3.5 py-4">
-            <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-[#F7F9FE] p-3">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-blue-200 bg-[#E8EEFC] text-base font-semibold text-[#23418F]">
-                {showAvatarImg ? (
-                  <img
-                    src={avatarSrc}
-                    alt={user.name || "User"}
-                    onError={() => setFailedAvatarUrl(avatarSrc)}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  initials
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <h2 className="truncate text-[13px] font-semibold text-slate-900">
-                  {user.name}
-                </h2>
-                <p className="truncate text-[11px] text-slate-500">
-                  {roleLabel}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Navigation */}
-        <nav className={`flex-1 space-y-1 overflow-y-auto px-2.5 ${collapsed ? "py-3" : ""}`}>
+        <nav className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
           {menuItems.map((item) => {
             const Icon = item.icon;
 
@@ -240,7 +216,7 @@ function Sidebar({
                 title={collapsed ? item.name : undefined}
                 onClick={() => onClose?.()}
                 className={({ isActive }) =>
-                  `relative flex items-center rounded-lg text-[13px] font-medium transition-colors ${
+                  `flex items-center rounded-lg text-[13px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-200 ${
                     collapsed
                       ? "justify-center px-2 py-2.5"
                       : "gap-2.5 px-3 py-2.5"
@@ -251,40 +227,56 @@ function Sidebar({
                   }`
                 }
               >
-                {({ isActive }) => (
-                  <>
-                    {isActive && (
-                      <span className="absolute left-0 top-1/2 h-8 w-1 -translate-y-1/2 rounded-r-full bg-[#23418F]" />
-                    )}
-
-                    <Icon width={18} height={18} strokeWidth={1.8} className="shrink-0" />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
-                  </>
-                )}
+                <Icon width={18} height={18} strokeWidth={1.8} className="shrink-0" />
+                {!collapsed && <span className="truncate">{item.name}</span>}
               </NavLink>
             );
           })}
         </nav>
 
-        {/* Logout and Footer */}
-        <div className="border-t border-slate-200 px-3 py-4">
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Sign out"
-            aria-label="Sign out"
-            className={`flex w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-red-50 hover:text-red-600 ${
-              collapsed ? "justify-center p-2.5" : "gap-3 px-4 py-2.5 text-left"
-            }`}
+        {/* User Info & Logout Footer */}
+        <div className={`shrink-0 border-t border-slate-200 ${collapsed ? "px-2 py-3" : "px-3 py-3"}`}>
+          <div
+            className={
+              collapsed
+                ? "flex w-full flex-col items-center gap-2"
+                : "flex items-center justify-between gap-2 rounded-xl border border-blue-100 bg-[#F7F9FE] p-2.5"
+            }
           >
-            <LogOut size={18} />
-            {!collapsed && <span>Sign out</span>}
-          </button>
-          {!collapsed && (
-            <p className="mt-2 text-center text-[11px] text-slate-400">
-              ProjectHub v1.0.0
-            </p>
-          )}
+            {collapsed ? (
+              <div
+                className="hidden justify-center lg:flex"
+                title={`${user.name} (${roleLabel})`}
+              >
+                {renderAvatar("h-10 w-10 text-xs")}
+              </div>
+            ) : (
+              <div className="flex min-w-0 items-center gap-2.5">
+                {renderAvatar("h-10 w-10 text-sm")}
+
+                <div className="min-w-0">
+                  <h2 className="truncate text-[13px] font-semibold text-slate-900">
+                    {user.name}
+                  </h2>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {roleLabel}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign out"
+              aria-label="Sign out"
+              className={`flex shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 ${
+                collapsed ? "w-full p-2.5" : "h-9 w-9"
+              }`}
+            >
+              <LogOut size={18} />
+            </button>
+          </div>
         </div>
       </aside>
     </>
