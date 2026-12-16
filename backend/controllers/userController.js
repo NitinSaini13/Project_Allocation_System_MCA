@@ -958,7 +958,7 @@ const cleanupPreviousAvatar = async (previousUrl) => {
 };
 
 export const updateMyProfile = async (req, res) => {
-    const { name, mobile, alternateEmail, avatarUrl } = req.body;
+    const { name, mobile, alternateEmail, avatarUrl, roomNo } = req.body;
 
     if (!name || !String(name).trim()) {
         return res.status(400).json({
@@ -973,6 +973,13 @@ export const updateMyProfile = async (req, res) => {
         alternateEmail == null || !String(alternateEmail).trim()
             ? null
             : String(alternateEmail).trim().toLowerCase();
+
+    const normalizedRoomNo =
+        roomNo === undefined
+            ? undefined
+            : roomNo == null || !String(roomNo).trim()
+              ? null
+              : String(roomNo).trim();
 
     const normalizedAvatarUrl =
         avatarUrl === undefined
@@ -992,6 +999,13 @@ export const updateMyProfile = async (req, res) => {
         return res.status(400).json({
             success: false,
             message: "Mobile number cannot exceed 20 characters."
+        });
+    }
+
+    if (req.user.role === "FACULTY" && normalizedRoomNo && normalizedRoomNo.length > 32) {
+        return res.status(400).json({
+            success: false,
+            message: "Office room cannot exceed 32 characters."
         });
     }
 
@@ -1043,6 +1057,15 @@ export const updateMyProfile = async (req, res) => {
             await db.execute(
                 "UPDATE users SET name = ?, mobile = ?, alternate_email = ? WHERE id = ?",
                 [String(name).trim(), normalizedMobile || null, normalizedAlternateEmail, req.user.id]
+            );
+        }
+
+        if (req.user.role === "FACULTY" && normalizedRoomNo !== undefined) {
+            await db.execute(
+                `INSERT INTO faculty_profiles (user_id, room_no)
+                 VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE room_no = VALUES(room_no)`,
+                [req.user.id, normalizedRoomNo]
             );
         }
 

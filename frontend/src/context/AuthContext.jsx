@@ -69,13 +69,17 @@ export const AuthProvider = ({ children }) => {
         setPortalRules(null);
     };
 
-    const updateUser = (updates) => {
+    const updateUser = useCallback((updates) => {
         setUser((prev) => {
             if (!prev) return prev;
             const next = typeof updates === "function" ? updates(prev) : updates;
-            return { ...prev, ...next };
+            const merged = { ...prev, ...next };
+            const unchanged = Object.keys(merged).every(
+                (key) => merged[key] === prev[key]
+            );
+            return unchanged ? prev : merged;
         });
-    };
+    }, []);
 
     return (
         <AuthContext.Provider
