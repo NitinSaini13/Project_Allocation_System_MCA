@@ -1,4 +1,4 @@
-# Project Allocation System — Department Portal
+# Project Allocation System
 
 A full-stack, role-based academic project lifecycle platform built for the **Department of Master of Computer Applications (MCA)**. It replaces fragmented forms and spreadsheets with a unified workflow covering idea curation, course/section rules, student team formation, concurrency-safe project allocation, 7-stage milestone evaluation, concern resolution, analytics export, and administrative audit logging.
 
