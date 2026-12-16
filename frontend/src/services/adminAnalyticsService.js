@@ -9,6 +9,7 @@ let mockSettings = {
     project_coordinator: "Dr. Rajeev Saxena",
     selection_deadline: "2026-12-31",
     max_team_size: 4,
+    allocation_mode: "TEAM",
     allow_student_self_selection: true,
     require_faculty_approval: false
 };
@@ -197,6 +198,19 @@ export const toggleAdminLookupTag = async (id, is_active) => {
         return { success: true, tag: updated };
     }
     const response = await api.patch(`/admin/lookup-tags/${id}`, { is_active });
+    return response.data;
+};
+
+export const getActivityLogs = async (params = {}) => {
+    if (USE_MOCK) {
+        return {
+            success: true,
+            logs: [],
+            pagination: { page: 1, limit: 20, total: 0, totalPages: 1 },
+            availableFilters: { modules: [], actions: [], roles: [] }
+        };
+    }
+    const response = await api.get("/admin/logs", { params });
     return response.data;
 };
 

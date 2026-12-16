@@ -13,9 +13,11 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import AllocationStatusBadge from "../../components/allocations/AllocationStatusBadge";
 import {
+    assignAllocationFaculty,
     facultyAssignProject,
     getAssignmentOptions
 } from "../../services/allocationService";
+import { updateProjectMultiTeam } from "../../services/projectService";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -32,6 +34,9 @@ function FacultyProjectAssignment() {
     const [successResult, setSuccessResult] = useState(null);
 
     const [projects, setProjects] = useState([]);
+    const [courses, setCourses] = useState([]);
+    const [activeCourseId, setActiveCourseId] = useState(null);
+    const [selectedCourseId, setSelectedCourseId] = useState("");
     const [teams, setTeams] = useState([]);
     const [students, setStudents] = useState([]);
     const [facultyList, setFacultyList] = useState([]);
@@ -50,8 +55,14 @@ function FacultyProjectAssignment() {
     const [pickerTab, setPickerTab] = useState("TEAM"); // TEAM | STUDENT
     const [targetSearch, setTargetSearch] = useState("");
 
-    const refreshOptions = async () => {
-        const data = await getAssignmentOptions();
+    const refreshOptions = async (courseOverride) => {
+        const courseParam =
+            courseOverride !== undefined
+                ? courseOverride
+                : selectedCourseId || activeCourseId || null;
+        const data = await getAssignmentOptions(courseParam);
+        setCourses(data.courses || []);
+        setActiveCourseId(data.activeCourseId ?? null);
         setProjects(data.projects || []);
         setTeams(data.teams || []);
         setStudents(data.students || []);
@@ -61,11 +72,13 @@ function FacultyProjectAssignment() {
 
     useEffect(() => {
         let isMounted = true;
-        getAssignmentOptions()
+        getAssignmentOptions(selectedCourseId || null)
             .then((data) => {
                 if (!isMounted) return;
                 const loadedProjects = data.projects || [];
                 const loadedBatches = data.batches || [];
+                setCourses(data.courses || []);
+                setActiveCourseId(data.activeCourseId ?? null);
                 setProjects(loadedProjects);
                 setTeams(data.teams || []);
                 setStudents(data.students || []);
@@ -82,10 +95,19 @@ function FacultyProjectAssignment() {
                     if (matched) {
                         setSelectedProjectId(String(matched.id));
                         if (isAdmin) {
+                            const existingSingle =
+                                !matched.allowMultipleTeams &&
+                                matched.activeAllocations?.length > 0
+                                    ? matched.activeAllocations[0]
+                                    : null;
                             setSelectedFacultyId(
-                                matched.contributorFacultyId
-                                    ? String(matched.contributorFacultyId)
-                                    : ""
+                                existingSingle
+                                    ? existingSingle.facultyId
+                                        ? String(existingSingle.facultyId)
+                                        : ""
+                                    : matched.contributorFacultyId
+                                      ? String(matched.contributorFacultyId)
+                                      : ""
                             );
                         }
                     }
@@ -101,7 +123,7 @@ function FacultyProjectAssignment() {
         return () => {
             isMounted = false;
         };
-    }, [initialProjectParam, isAdmin]);
+    }, [initialProjectParam, isAdmin, selectedCourseId]);
 
     const selectedProject = useMemo(
         () => projects.find((p) => String(p.id) === String(selectedProjectId)) || null,
@@ -112,6 +134,13 @@ function FacultyProjectAssignment() {
         () => facultyList.find((f) => String(f.id) === String(selectedFacultyId)) || null,
         [facultyList, selectedFacultyId]
     );
+
+    const existingSingleAllocation = useMemo(() => {
+        if (!selectedProject || selectedProject.allowMultipleTeams) return null;
+        return selectedProject.activeAllocations?.[0] || null;
+    }, [selectedProject]);
+
+    const isLockedSingleTarget = Boolean(existingSingleAllocation);
 
     const availableBatches = useMemo(() => {
         const set = new Set(dbBatches);
@@ -204,12 +233,45 @@ function FacultyProjectAssignment() {
         setError("");
         const proj = projects.find((p) => String(p.id) === String(newProjectId));
         if (isAdmin) {
+            const existingSingle =
+                proj && !proj.allowMultipleTeams && proj.activeAllocations?.length > 0
+                    ? proj.activeAllocations[0]
+                    : null;
             setSelectedFacultyId(
-                proj?.contributorFacultyId ? String(proj.contributorFacultyId) : ""
+                existingSingle
+                    ? existingSingle.facultyId
+                        ? String(existingSingle.facultyId)
+                        : ""
+                    : proj?.contributorFacultyId
+                      ? String(proj.contributorFacultyId)
+                      : ""
             );
         }
         if (proj && !proj.allowMultipleTeams && selectedTargets.length > 1) {
             setSelectedTargets(selectedTargets.slice(0, 1));
+        }
+    };
+
+    const handleToggleSelectedProjectMultiTeam = async (nextAllowMultiple) => {
+        if (!selectedProject) return;
+        setError("");
+        setSuccessResult(null);
+        try {
+            setSubmitting(true);
+            const res = await updateProjectMultiTeam(selectedProject.id, nextAllowMultiple);
+            await refreshOptions(selectedCourseId || activeCourseId || null);
+            setSuccessResult({
+                message:
+                    res.message ||
+                    (nextAllowMultiple
+                        ? "Multi-team assignment enabled for this project."
+                        : "Project restricted to a single team."),
+                allocations: [],
+            });
+        } catch (err) {
+            setError(err.response?.data?.message || "Failed to update multi-team setting.");
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -219,11 +281,47 @@ function FacultyProjectAssignment() {
         setSuccessResult(null);
 
         if (!selectedProject) {
-            setError("Please select an approved project idea in Step 1.");
+            setError("Please select a project idea in Step 1.");
             return;
         }
+
+        if (existingSingleAllocation) {
+            if (!isAdmin && existingSingleAllocation.facultyId) {
+                setError(
+                    `This allocation is already supervised by ${existingSingleAllocation.facultyName}. Contact Admin to reassign the mentor.`
+                );
+                return;
+            }
+            try {
+                setSubmitting(true);
+                const nextFacultyId = isAdmin
+                    ? selectedFacultyId
+                        ? Number(selectedFacultyId)
+                        : null
+                    : user?.id;
+                const res = await assignAllocationFaculty(existingSingleAllocation.id, nextFacultyId);
+                setSuccessResult({
+                    message: res.message || "Faculty mentor updated successfully.",
+                    allocations: res.allocation ? [res.allocation] : [existingSingleAllocation]
+                });
+                await refreshOptions();
+            } catch (err) {
+                setError(err.response?.data?.message || "Failed to update faculty mentor.");
+            } finally {
+                setSubmitting(false);
+            }
+            return;
+        }
+
         if (selectedTargets.length === 0) {
             setError("Please select at least one team or individual student in Step 2.");
+            return;
+        }
+        if (selectedProject.courseUnavailable) {
+            setError(
+                selectedProject.courseUnavailableReason ||
+                    `Project ${selectedProject.projectCode} is not available in the selected course.`
+            );
             return;
         }
         if (!selectedProject.allowMultipleTeams && selectedProject.activeAllocationsCount > 0) {
@@ -233,10 +331,15 @@ function FacultyProjectAssignment() {
             return;
         }
 
+        const effectiveCourseId = selectedCourseId
+            ? Number(selectedCourseId)
+            : activeCourseId || null;
+
         try {
             setSubmitting(true);
             const res = await facultyAssignProject({
                 projectId: selectedProject.id,
+                courseId: effectiveCourseId,
                 targets: selectedTargets,
                 facultyId: isAdmin ? (selectedFacultyId ? Number(selectedFacultyId) : null) : user?.id,
                 batch,
@@ -248,7 +351,7 @@ function FacultyProjectAssignment() {
             setSuccessResult(res);
             setSelectedTargets([]);
             setRemarks("");
-            await refreshOptions();
+            await refreshOptions(effectiveCourseId);
         } catch (err) {
             setError(err.response?.data?.message || "Failed to assign project.");
         } finally {
@@ -259,7 +362,7 @@ function FacultyProjectAssignment() {
     if (loading) {
         return (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                Loading approved projects and assignment targets...
+                Loading project ideas and assignment targets...
             </div>
         );
     }
@@ -273,7 +376,7 @@ function FacultyProjectAssignment() {
                         Project Assignment
                     </h1>
                     <p className="mt-1 text-sm text-slate-500">
-                        Assign approved project ideas to one or multiple student teams and individual students.
+                        Assign project ideas to one or multiple student teams and individual students.
                     </p>
                 </div>
 
@@ -291,10 +394,12 @@ function FacultyProjectAssignment() {
                         <CheckCircle2 className="mt-0.5 shrink-0 text-emerald-600" size={20} />
                         <div>
                             <p className="text-sm font-bold">{successResult.message}</p>
-                            <p className="mt-0.5 text-xs text-emerald-700">
-                                Generated Allocation IDs:{" "}
-                                {successResult.allocations.map((a) => a.allocationCode).join(", ")}
-                            </p>
+                            {successResult.allocations?.length > 0 && (
+                                <p className="mt-0.5 text-xs text-emerald-700">
+                                    Generated Allocation IDs:{" "}
+                                    {successResult.allocations.map((a) => a.allocationCode).join(", ")}
+                                </p>
+                            )}
                         </div>
                     </div>
                     <Link
@@ -329,17 +434,48 @@ function FacultyProjectAssignment() {
                                     Select Project Idea
                                 </h2>
                                 <p className="text-xs text-slate-500">
-                                    Only approved project ideas are eligible for assignment.
+                                    Select a project idea from the directory for assignment.
                                 </p>
                             </div>
                         </div>
+
+                        {courses.length > 0 && (
+                            <div className="mt-5">
+                                <label
+                                    htmlFor="assignmentCourseSelect"
+                                    className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                                >
+                                    Course
+                                </label>
+                                <select
+                                    id="assignmentCourseSelect"
+                                    value={selectedCourseId || activeCourseId || ""}
+                                    onChange={(e) => {
+                                        setSelectedCourseId(e.target.value);
+                                        setSelectedTargets([]);
+                                        setSuccessResult(null);
+                                        setError("");
+                                    }}
+                                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 outline-none transition focus:border-[#0A4FD8] focus:ring-4 focus:ring-blue-50"
+                                >
+                                    {courses.map((c) => (
+                                        <option key={c.id} value={c.id}>
+                                            {c.courseCode} — {c.title}
+                                            {c.allowCrossCourseRepick
+                                                ? " (Re-pick enabled)"
+                                                : " (Unique unassigned only)"}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
 
                         <div className="mt-5">
                             <label
                                 htmlFor="projectSelect"
                                 className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-600"
                             >
-                                Approved Project
+                                Project Idea
                             </label>
                             <select
                                 id="projectSelect"
@@ -348,10 +484,11 @@ function FacultyProjectAssignment() {
                                 className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-800 outline-none transition focus:border-[#0A4FD8] focus:ring-4 focus:ring-blue-50"
                                 required
                             >
-                                <option value="">-- Choose an approved project --</option>
+                                <option value="">-- Choose a project idea --</option>
                                 {projects.map((proj) => (
                                     <option key={proj.id} value={proj.id}>
                                         {proj.projectCode} — {proj.title} ({proj.domain || "General"})
+                                        {proj.courseUnavailable ? " [Blocked in course]" : ""}
                                     </option>
                                 ))}
                             </select>
@@ -401,27 +538,187 @@ function FacultyProjectAssignment() {
                                     ))}
                                 </div>
 
+                                {selectedProject.activeAllocations?.length > 0 && (
+                                    <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5">
+                                        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                            Currently Allocated Student / Team
+                                        </p>
+                                        <div className="mt-2 space-y-2">
+                                            {selectedProject.activeAllocations.map((alloc) => (
+                                                <div
+                                                    key={alloc.id}
+                                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+                                                >
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        {alloc.targetType === "TEAM" ? (
+                                                            <Users size={14} className="text-[#23418F]" />
+                                                        ) : (
+                                                            <UserRound size={14} className="text-[#23418F]" />
+                                                        )}
+                                                        <span className="font-bold text-slate-900">
+                                                            {alloc.targetName}
+                                                        </span>
+                                                        <span className="font-mono text-[11px] text-slate-500">
+                                                            ({alloc.targetCode})
+                                                        </span>
+                                                        <span className="rounded bg-[#EDF3FF] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#23418F]">
+                                                            {alloc.allocationCode}
+                                                        </span>
+                                                        <AllocationStatusBadge value={alloc.status} />
+                                                    </div>
+                                                    <span className="text-xs text-slate-600">
+                                                        Mentor:{" "}
+                                                        <strong
+                                                            className={
+                                                                alloc.facultyName
+                                                                    ? "text-slate-900"
+                                                                    : "text-amber-700"
+                                                            }
+                                                        >
+                                                            {alloc.facultyName || "No faculty assigned"}
+                                                        </strong>
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
                                 <div
-                                    className={`mt-4 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
-                                        selectedProject.allowMultipleTeams
+                                    className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+                                        selectedProject.courseUnavailable
+                                            ? "bg-red-50 text-red-700"
+                                            : selectedProject.allowMultipleTeams
                                             ? "bg-emerald-50 text-emerald-800"
                                             : "bg-amber-50 text-amber-800"
                                     }`}
                                 >
-                                    <Info size={15} className="shrink-0" />
-                                    <span>
+                                    <div className="flex items-center gap-2">
+                                        <Info size={15} className="shrink-0" />
+                                        <span>
+                                            {selectedProject.courseUnavailable
+                                                ? selectedProject.courseUnavailableReason ||
+                                                  "Unavailable in selected course due to re-pick policy."
+                                                : selectedProject.allowMultipleTeams
+                                                ? "Multi-team eligible: You may assign this project to multiple teams or students simultaneously."
+                                                : "Single-target only: This project can only be assigned to one team or student."}
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={submitting}
+                                        onClick={() =>
+                                            handleToggleSelectedProjectMultiTeam(
+                                                !selectedProject.allowMultipleTeams
+                                            )
+                                        }
+                                        className="rounded-lg border border-current/25 bg-white/80 px-2.5 py-1 text-[11px] font-semibold transition hover:bg-white disabled:opacity-50"
+                                    >
                                         {selectedProject.allowMultipleTeams
-                                            ? "Multi-team eligible: You may assign this project to multiple teams or students simultaneously."
-                                            : "Single-target only: This project can only be assigned to one team or student."}
-                                    </span>
+                                            ? "Switch to Single Team Only"
+                                            : "Enable 2+ Teams (Multi-Team)"}
+                                    </button>
                                 </div>
                             </div>
                         )}
                     </section>
 
-                    {/* Step 2: Select Targets & Details */}
+                    {/* Step 2: Manage Existing Single Allocation Mentor OR Pick New Targets */}
                     <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
+                        {isLockedSingleTarget && existingSingleAllocation ? (
+                            <>
+                                <div className="flex items-center gap-3">
+                                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#23418F] text-xs font-bold text-white">
+                                        2
+                                    </span>
+                                    <div>
+                                        <h2 className="text-base font-bold text-slate-900">
+                                            Assign Faculty Mentor to Allocated{" "}
+                                            {existingSingleAllocation.targetType === "TEAM"
+                                                ? "Team"
+                                                : "Student"}
+                                        </h2>
+                                        <p className="text-xs text-slate-500">
+                                            This single-target project is already selected/allocated. Assign or update its faculty mentor below.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="mt-5 rounded-xl border border-blue-100 bg-[#F7F9FE] p-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2.5">
+                                            {existingSingleAllocation.targetType === "TEAM" ? (
+                                                <Users size={18} className="text-[#23418F]" />
+                                            ) : (
+                                                <UserRound size={18} className="text-[#23418F]" />
+                                            )}
+                                            <div>
+                                                <p className="text-sm font-bold text-slate-900">
+                                                    {existingSingleAllocation.targetName}{" "}
+                                                    <span className="font-mono text-xs font-medium text-slate-500">
+                                                        ({existingSingleAllocation.targetCode})
+                                                    </span>
+                                                </p>
+                                                <p className="text-xs text-slate-500">
+                                                    Allocation {existingSingleAllocation.allocationCode} · Batch{" "}
+                                                    {existingSingleAllocation.batch}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <AllocationStatusBadge value={existingSingleAllocation.status} />
+                                    </div>
+                                    <p className="mt-3 border-t border-blue-100 pt-2.5 text-xs text-slate-600">
+                                        Current Faculty Mentor:{" "}
+                                        <strong
+                                            className={
+                                                existingSingleAllocation.facultyName
+                                                    ? "text-slate-900"
+                                                    : "text-amber-700"
+                                            }
+                                        >
+                                            {existingSingleAllocation.facultyName || "No faculty assigned"}
+                                        </strong>
+                                    </p>
+                                </div>
+
+                                {isAdmin ? (
+                                    <div className="mt-5">
+                                        <label
+                                            htmlFor="existingMentorSelect"
+                                            className="mb-1.5 block text-xs font-semibold text-slate-600"
+                                        >
+                                            Faculty Mentor
+                                        </label>
+                                        <select
+                                            id="existingMentorSelect"
+                                            value={selectedFacultyId}
+                                            onChange={(e) => setSelectedFacultyId(e.target.value)}
+                                            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0A4FD8]"
+                                        >
+                                            <option value="">-- No faculty assigned --</option>
+                                            {facultyList.map((f) => (
+                                                <option key={f.id} value={f.id}>
+                                                    {f.name} ({f.designation || "Faculty"} · {f.activeSupervisions}/{f.maxSupervisionLimit} active)
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                ) : existingSingleAllocation.facultyId ? (
+                                    <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
+                                        Currently supervised by{" "}
+                                        <strong>{existingSingleAllocation.facultyName}</strong>. Only an administrator can reassign an existing mentor.
+                                    </div>
+                                ) : (
+                                    <div className="mt-5 rounded-xl border border-blue-100 bg-[#EDF3FF] p-3.5 text-xs text-[#23418F]">
+                                        No faculty mentor is assigned yet. Click{" "}
+                                        <strong>Assign Myself as Mentor</strong> on the right to supervise{" "}
+                                        <strong>{existingSingleAllocation.targetName}</strong>.
+                                    </div>
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="flex items-center gap-3">
                                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#23418F] text-xs font-bold text-white">
                                     2
@@ -585,6 +882,8 @@ function FacultyProjectAssignment() {
                                 className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0A4FD8]"
                             />
                         </div>
+                            </>
+                        )}
                     </section>
                 </div>
 
@@ -597,7 +896,68 @@ function FacultyProjectAssignment() {
                         </h3>
                     </div>
 
-                    <dl className="mt-4 space-y-3.5 text-sm">
+                    {isLockedSingleTarget && existingSingleAllocation ? (
+                        <>
+                            <dl className="mt-4 space-y-3.5 text-sm">
+                                <div className="flex items-start justify-between gap-3">
+                                    <dt className="text-slate-500">Project</dt>
+                                    <dd className="text-right font-semibold text-slate-900">
+                                        {`${selectedProject.projectCode} · ${selectedProject.title}`}
+                                    </dd>
+                                </div>
+                                <div className="flex items-start justify-between gap-3">
+                                    <dt className="text-slate-500">Allocated To</dt>
+                                    <dd className="text-right font-semibold text-slate-900">
+                                        {existingSingleAllocation.targetName} ({existingSingleAllocation.targetCode})
+                                    </dd>
+                                </div>
+                                <div className="flex items-center justify-between gap-3">
+                                    <dt className="text-slate-500">Current Mentor</dt>
+                                    <dd className="text-right font-semibold text-slate-700">
+                                        {existingSingleAllocation.facultyName || "No faculty assigned"}
+                                    </dd>
+                                </div>
+                                <div className="flex items-center justify-between gap-3">
+                                    <dt className="text-slate-500">New Mentor</dt>
+                                    <dd className="text-right font-semibold text-[#23418F]">
+                                        {isAdmin
+                                            ? selectedFaculty
+                                                ? selectedFaculty.name
+                                                : "No faculty assigned"
+                                            : existingSingleAllocation.facultyId
+                                              ? existingSingleAllocation.facultyName
+                                              : user?.name || "Faculty"}
+                                    </dd>
+                                </div>
+                                <div className="flex items-center justify-between gap-3">
+                                    <dt className="text-slate-500">Academic Batch</dt>
+                                    <dd className="font-semibold text-slate-900">
+                                        {existingSingleAllocation.batch || "—"}
+                                    </dd>
+                                </div>
+                            </dl>
+
+                            <button
+                                type="submit"
+                                disabled={
+                                    submitting ||
+                                    (isAdmin
+                                        ? String(selectedFacultyId || "") ===
+                                          String(existingSingleAllocation.facultyId || "")
+                                        : Boolean(existingSingleAllocation.facultyId))
+                                }
+                                className="mt-6 w-full rounded-xl bg-[#0A4FD8] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {submitting
+                                    ? "Saving Mentor..."
+                                    : isAdmin
+                                      ? "Update Faculty Mentor"
+                                      : "Assign Myself as Mentor"}
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <dl className="mt-4 space-y-3.5 text-sm">
                         <div className="flex items-start justify-between gap-3">
                             <dt className="text-slate-500">Project</dt>
                             <dd className="text-right font-semibold text-slate-900">
@@ -606,6 +966,23 @@ function FacultyProjectAssignment() {
                                     : "Not selected"}
                             </dd>
                         </div>
+                        {courses.length > 0 && (
+                            <div className="flex items-center justify-between gap-3">
+                                <dt className="text-slate-500">Course</dt>
+                                <dd className="text-right font-semibold text-[#23418F]">
+                                    {(() => {
+                                        const activeCourse = courses.find(
+                                            (c) =>
+                                                String(c.id) ===
+                                                String(selectedCourseId || activeCourseId)
+                                        );
+                                        return activeCourse
+                                            ? `${activeCourse.courseCode} · ${activeCourse.title}`
+                                            : "General";
+                                    })()}
+                                </dd>
+                            </div>
+                        )}
                         <div className="flex items-center justify-between gap-3">
                             <dt className="text-slate-500">Faculty Mentor</dt>
                             <dd className="text-right font-semibold text-slate-900">
@@ -649,11 +1026,18 @@ function FacultyProjectAssignment() {
 
                     <button
                         type="submit"
-                        disabled={submitting || !selectedProject || selectedTargets.length === 0}
+                        disabled={
+                            submitting ||
+                            !selectedProject ||
+                            selectedTargets.length === 0 ||
+                            Boolean(selectedProject?.courseUnavailable)
+                        }
                         className="mt-6 w-full rounded-xl bg-[#0A4FD8] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {submitting ? "Assigning Project..." : "Review & Assign Project"}
                     </button>
+                        </>
+                    )}
                 </aside>
             </form>
 
@@ -752,6 +1136,11 @@ function FacultyProjectAssignment() {
                                                         <span className="text-xs font-medium text-slate-500">
                                                             ({team.teamCode})
                                                         </span>
+                                                        {team.courseCode && (
+                                                            <span className="ml-1.5 rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#23418F]">
+                                                                {team.courseCode}
+                                                            </span>
+                                                        )}
                                                     </p>
                                                     <p className="text-xs text-slate-500">
                                                         Leader: {team.leaderName} · {team.memberCount} member(s) · Batch{" "}

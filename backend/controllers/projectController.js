@@ -6,11 +6,12 @@ import {
     listProjects,
     getProjectById,
     updateProject,
-    updateProjectStatus,
     updateAvailability,
     updateMultiTeamEligibility,
+    deleteProject,
     getLookupTags,
 } from "../services/projectService.js";
+import { recordActivityLog } from "../services/auditLogService.js";
 
 const sendError = (res, status, message) => {
     return res.status(status).json({ success: false, message });
@@ -29,7 +30,6 @@ const sendServiceError = (res, error, fallback) => {
 };
 
 // GET /api/projects — list with search/filters/pagination.
-// STUDENT role is forced to APPROVED inside the service.
 export const getProjects = async (req, res) => {
     try {
         const {
@@ -39,8 +39,8 @@ export const getProjects = async (req, res) => {
             domain_id,
             difficulty,
             contributor_type,
-            approval_status,
             availability_status,
+            courseId,
             page,
             limit,
         } = req.query;
@@ -52,9 +52,9 @@ export const getProjects = async (req, res) => {
             domain_id,
             difficulty,
             contributor_type,
-            approval_status,
             availability_status,
-            role: req.user.role,
+            courseId,
+            actorUser: req.user,
             page,
             limit,
         });
@@ -90,14 +90,12 @@ export const getProjectLookups = async (req, res) => {
 // GET /api/projects/:id — full details incl. tags.
 export const getProject = async (req, res) => {
     try {
-        const project = await getProjectById(req.params.id);
+        const project = await getProjectById(req.params.id, {
+            courseId: req.query.courseId || null,
+            actorUser: req.user,
+        });
 
         if (!project) {
-            return sendError(res, 404, "Project not found.");
-        }
-
-        // Students cannot view unapproved project details.
-        if (req.user.role === "STUDENT" && project.approval_status !== "APPROVED") {
             return sendError(res, 404, "Project not found.");
         }
 
@@ -158,9 +156,19 @@ export const createProjectIdea = async (req, res) => {
             req.user
         );
 
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_SUBMITTED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: project?.id,
+            entityLabel: `${project?.project_code || "PRJ"} — ${project?.title || title}`,
+            description: `${req.user?.name || req.user?.role} submitted project idea "${project?.title || title}" (${project?.project_code || ""}).`,
+        });
+
         return res.status(201).json({
             success: true,
-            message: "Project created successfully and is pending approval.",
+            message: "Project saved to project idea directory successfully.",
             data: project,
         });
     } catch (error) {
@@ -203,6 +211,16 @@ export const updateProjectIdea = async (req, res) => {
             req.user
         );
 
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_UPDATED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: project?.id || req.params.id,
+            entityLabel: `${project?.project_code || "PRJ"} — ${project?.title || title || ""}`,
+            description: `${req.user?.name || req.user?.role} updated project idea "${project?.title || ""}" (${project?.project_code || ""}).`,
+        });
+
         return res.status(200).json({
             success: true,
             message: "Project updated successfully.",
@@ -224,6 +242,16 @@ export const updateProjectAvailability = async (req, res) => {
 
         const project = await updateAvailability(req.params.id, availability_status);
 
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_AVAILABILITY_UPDATED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: project?.id || req.params.id,
+            entityLabel: `${project?.project_code || "PRJ"} — ${project?.title || ""}`,
+            description: `${req.user?.name || req.user?.role} set "${project?.title || ""}" availability to ${availability_status}.`,
+        });
+
         return res.status(200).json({
             success: true,
             message: "Project availability updated successfully.",
@@ -235,30 +263,6 @@ export const updateProjectAvailability = async (req, res) => {
     }
 };
 
-// PATCH /api/projects/:id/status — approve / reject (ADMIN / FACULTY).
-// Canonical values: PENDING_REVIEW / APPROVED / REJECTED.
-// Transition rules and actor audit are pending business confirmation.
-export const changeProjectStatus = async (req, res) => {
-    try {
-        const { approval_status } = req.body || {};
-
-        if (!["PENDING_REVIEW", "APPROVED", "REJECTED"].includes(approval_status)) {
-            return sendError(res, 400, "approval_status must be PENDING_REVIEW, APPROVED or REJECTED.");
-        }
-
-        const project = await updateProjectStatus(req.params.id, approval_status, req.user);
-
-        return res.status(200).json({
-            success: true,
-            message: `Project ${approval_status === "APPROVED" ? "approved" : approval_status === "REJECTED" ? "rejected" : "status updated"} successfully.`,
-            data: project,
-        });
-    } catch (error) {
-        console.error("changeProjectStatus error:", error.message);
-        return sendServiceError(res, error, "Unable to update project status.");
-    }
-};
-
 // PATCH /api/projects/:id/multi-team — toggle multi-team eligibility (ADMIN / FACULTY).
 export const updateProjectMultiTeam = async (req, res) => {
     try {
@@ -267,7 +271,21 @@ export const updateProjectMultiTeam = async (req, res) => {
             return sendError(res, 400, "allow_multiple_teams must be true or false.");
         }
 
-        const project = await updateMultiTeamEligibility(req.params.id, allow_multiple_teams);
+        const project = await updateMultiTeamEligibility(
+            req.params.id,
+            allow_multiple_teams,
+            req.user
+        );
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_MULTI_TEAM_UPDATED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: project?.id || req.params.id,
+            entityLabel: `${project?.project_code || "PRJ"} — ${project?.title || ""}`,
+            description: `${req.user?.name || req.user?.role} ${allow_multiple_teams ? "enabled 2+ teams" : "restricted to single team"} for "${project?.title || ""}" (${project?.project_code || ""}).`,
+        });
 
         return res.status(200).json({
             success: true,
@@ -279,5 +297,31 @@ export const updateProjectMultiTeam = async (req, res) => {
     } catch (error) {
         console.error("updateProjectMultiTeam error:", error.message);
         return sendServiceError(res, error, "Unable to update multi-team setting.");
+    }
+};
+
+// DELETE /api/projects/:id — soft-delete unassigned project idea (ADMIN / FACULTY).
+export const deleteProjectIdea = async (req, res) => {
+    try {
+        const deleted = await deleteProject(req.params.id, req.user);
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "PROJECT_DELETED",
+            module: "PROJECTS",
+            entityType: "PROJECT_IDEA",
+            entityId: deleted.id,
+            entityLabel: `${deleted.project_code} — ${deleted.title}`,
+            description: `${req.user?.name || req.user?.role} deleted project idea "${deleted.title}" (${deleted.project_code}).`,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: `Project idea "${deleted.title}" deleted.`,
+            data: deleted,
+        });
+    } catch (error) {
+        console.error("deleteProjectIdea error:", error.message);
+        return sendServiceError(res, error, "Unable to delete project.");
     }
 };

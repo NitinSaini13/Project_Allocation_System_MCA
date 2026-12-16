@@ -1,6 +1,10 @@
 import { db } from "../config/db.js";
 import { createNotification } from "./notificationService.js";
-import { invalidateLookupTagsCache, resolveOrCreateDomainId } from "./projectService.js";
+import {
+    facultyHasAssignedSection,
+    invalidateLookupTagsCache,
+    resolveOrCreateDomainId
+} from "./projectService.js";
 
 const DIFFICULTIES = ["EASY", "INTERMEDIATE", "ADVANCED"];
 
@@ -142,7 +146,7 @@ const shapeIdeaRow = (row) => {
 
 const generateIdeaCode = async (connection) => {
     const year = new Date().getFullYear();
-    const prefix = `SPI-${year}-`;
+    const prefix = `PRJ-${year}-`;
     const [[spiRows], [piRows]] = await Promise.all([
         connection.execute(
             `SELECT idea_code AS code FROM student_project_ideas WHERE idea_code LIKE ? ORDER BY id DESC LIMIT 10`,
@@ -510,6 +514,16 @@ export const deleteStudentIdea = async ({ ideaId, actorUser }) => {
     const connection = await db.getConnection();
     try {
         await connection.beginTransaction();
+
+        if (actorUser.role === "FACULTY") {
+            const hasSection = await facultyHasAssignedSection(actorUser.id, connection);
+            if (!hasSection) {
+                throw new StudentIdeaError(
+                    "Faculty members without an assigned section can only edit or delete their own project ideas.",
+                    403
+                );
+            }
+        }
 
         const [rows] = await connection.execute(
             `SELECT id, idea_code, student_id, title, project_id

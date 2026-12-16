@@ -29,7 +29,6 @@ function ProjectFilters({
     filters,
     onFilterChange,
     lookups,
-    showApprovalStatus = false,
     showContributorType = false,
     compact = false,
 }) {
@@ -37,11 +36,6 @@ function ProjectFilters({
         { value: "EASY", label: "Easy" },
         { value: "INTERMEDIATE", label: "Intermediate" },
         { value: "ADVANCED", label: "Advanced" },
-    ];
-    const approvalStatuses = [
-        { value: "PENDING_REVIEW", label: "Pending Review" },
-        { value: "APPROVED", label: "Approved" },
-        { value: "REJECTED", label: "Rejected" },
     ];
     const contributorTypes = [
         { value: "STUDENT", label: "Student" },
@@ -217,26 +211,6 @@ function ProjectFilters({
                         {contributorTypes.map((c) => (
                             <option key={c.value} value={c.value}>
                                 {c.label}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-            )}
-
-            {showApprovalStatus && (
-                <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                        Approval Status
-                    </span>
-                    <select
-                        value={filters.approval_status}
-                        onChange={(e) => onFilterChange("approval_status", e.target.value)}
-                        className={selectClass}
-                    >
-                        <option value="">All</option>
-                        {approvalStatuses.map((s) => (
-                            <option key={s.value} value={s.value}>
-                                {s.label}
                             </option>
                         ))}
                     </select>

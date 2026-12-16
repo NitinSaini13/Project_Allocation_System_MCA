@@ -2,6 +2,11 @@ import crypto from "crypto";
 import ExcelJS from "exceljs";
 import { db } from "../config/db.js";
 import {
+    getCoursesForUser,
+    getFacultyEvaluationSettings,
+    resolveEffectiveClassRules
+} from "./sectionService.js";
+import {
     buildMilestoneSeedRows,
     computeAllocationProgress,
     formatAllocationCode,
@@ -25,6 +30,95 @@ export class AppError extends Error {
 
 const ACTIVE_ALLOCATION_STATUSES = ["PENDING_APPROVAL", "ASSIGNED", "IN_PROGRESS"];
 
+const canFacultyManageAllocation = async (connection, actorUser, allocation) => {
+    if (!actorUser) return false;
+    if (actorUser.role === "ADMIN") return true;
+    if (actorUser.role !== "FACULTY") return false;
+
+    const assignedFacultyId = allocation.faculty_id ?? allocation.facultyId;
+    if (assignedFacultyId !== null && Number(assignedFacultyId) === Number(actorUser.id)) {
+        return true;
+    }
+
+    const targetType = allocation.target_type ?? allocation.targetType;
+    const teamId = allocation.team_id ?? allocation.teamId;
+    const studentId = allocation.student_id ?? allocation.studentId;
+
+    if (targetType === "TEAM" && teamId) {
+        const [secRows] = await connection.execute(
+            `SELECT 1
+             FROM section_faculty_assignments sfa
+             INNER JOIN users su ON LOWER(sfa.section) = LOWER(COALESCE(su.section, ''))
+             WHERE sfa.faculty_id = ?
+               AND (
+                   su.id = (SELECT leader_student_id FROM teams WHERE id = ?)
+                   OR EXISTS (
+                       SELECT 1 FROM team_members tm WHERE tm.team_id = ? AND tm.student_id = su.id
+                   )
+               )
+             LIMIT 1`,
+            [actorUser.id, teamId, teamId]
+        );
+        return secRows.length > 0;
+    }
+
+    if (studentId) {
+        const [secRows] = await connection.execute(
+            `SELECT 1
+             FROM section_faculty_assignments sfa
+             INNER JOIN users su ON LOWER(sfa.section) = LOWER(COALESCE(su.section, ''))
+             WHERE sfa.faculty_id = ? AND su.id = ?
+             LIMIT 1`,
+            [actorUser.id, studentId]
+        );
+        return secRows.length > 0;
+    }
+
+    return false;
+};
+
+const normalizeEvaluationFields = ({
+    marksObtained,
+    maxMarks,
+    grade,
+    evaluationRemarks,
+    fallbackMaxMarks = null
+}) => {
+    const hasMarks =
+        marksObtained !== undefined && marksObtained !== null && String(marksObtained).trim() !== "";
+    const hasMax = maxMarks !== undefined && maxMarks !== null && String(maxMarks).trim() !== "";
+
+    const parsedMarks = hasMarks ? Number(marksObtained) : null;
+    if (parsedMarks !== null && (!Number.isFinite(parsedMarks) || parsedMarks < 0 || parsedMarks > 1000)) {
+        throw new AppError("Marks obtained must be a number between 0 and 1000.", 400);
+    }
+
+    const rawMax = hasMax ? Number(maxMarks) : fallbackMaxMarks !== null ? Number(fallbackMaxMarks) : null;
+    const parsedMax = parsedMarks !== null && rawMax === null ? 100 : rawMax;
+    if (parsedMax !== null && (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 1000)) {
+        throw new AppError("Maximum marks must be between 1 and 1000.", 400);
+    }
+    if (parsedMarks !== null && parsedMax !== null && parsedMarks > parsedMax) {
+        throw new AppError(`Marks obtained (${parsedMarks}) cannot exceed maximum marks (${parsedMax}).`, 400);
+    }
+
+    const cleanGrade =
+        grade !== undefined && grade !== null && String(grade).trim() !== ""
+            ? String(grade).trim().toUpperCase().slice(0, 16)
+            : null;
+    const cleanRemarks =
+        evaluationRemarks !== undefined && evaluationRemarks !== null && String(evaluationRemarks).trim() !== ""
+            ? String(evaluationRemarks).trim().slice(0, 500)
+            : null;
+
+    return {
+        marksObtained: parsedMarks,
+        maxMarks: parsedMax,
+        grade: cleanGrade,
+        evaluationRemarks: cleanRemarks
+    };
+};
+
 /**
  * Safely inserts notifications without breaking the outer transaction if optional recipients are empty.
  */
@@ -41,17 +135,46 @@ export const insertNotifications = async (connection, recipientUserIds, title, m
     );
 };
 
+const resolveCourseRecord = async (connection, courseId) => {
+    if (courseId === null || courseId === undefined || String(courseId).trim() === "") {
+        return null;
+    }
+    const numericId = Number(courseId);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+        throw new AppError("Invalid course ID.", 400);
+    }
+    const [rows] = await connection.execute(
+        `SELECT id, course_code, title, applies_to_all_sections, allow_cross_course_repick, is_active
+         FROM courses
+         WHERE id = ?
+         LIMIT 1 FOR UPDATE`,
+        [numericId]
+    );
+    if (!rows.length || !rows[0].is_active) {
+        throw new AppError("Selected course was not found or is inactive.", 404);
+    }
+    return rows[0];
+};
+
 /**
- * Checks whether a team or student already holds an active project allocation (locked for concurrency).
+ * Checks whether a team or student already holds an active project allocation in the target course scope (locked for concurrency).
  */
-const assertTargetHasNoActiveAllocation = async (connection, targetType, targetId) => {
+const assertTargetHasNoActiveAllocation = async (connection, targetType, targetId, courseId = null) => {
+    const courseScopeId = courseId ? Number(courseId) : 0;
+
     if (targetType === "TEAM") {
         const [teamRows] = await connection.execute(
-            `SELECT id, team_name, batch FROM teams WHERE id = ? LIMIT 1 FOR UPDATE`,
+            `SELECT id, team_name, batch, course_id FROM teams WHERE id = ? LIMIT 1 FOR UPDATE`,
             [targetId]
         );
         if (teamRows.length === 0) {
             throw new AppError(`Team with ID ${targetId} was not found.`, 404);
+        }
+        if (courseId && teamRows[0].course_id && Number(teamRows[0].course_id) !== Number(courseId)) {
+            throw new AppError(
+                `Team "${teamRows[0].team_name}" belongs to a different course and cannot be allocated under this course.`,
+                400
+            );
         }
 
         const [teamAllocations] = await connection.execute(
@@ -59,13 +182,14 @@ const assertTargetHasNoActiveAllocation = async (connection, targetType, targetI
              FROM project_allocations
              WHERE target_type = 'TEAM'
                AND team_id = ?
+               AND COALESCE(course_id, 0) = ?
                AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
              LIMIT 1 FOR UPDATE`,
-            [targetId]
+            [targetId, courseScopeId]
         );
         if (teamAllocations.length > 0) {
             throw new AppError(
-                `Team "${teamRows[0].team_name}" already has an active allocation (${teamAllocations[0].allocation_code}).`,
+                `Team "${teamRows[0].team_name}" already has an active allocation (${teamAllocations[0].allocation_code}) in this course.`,
                 409
             );
         }
@@ -81,13 +205,14 @@ const assertTargetHasNoActiveAllocation = async (connection, targetType, targetI
                    OR (pa.target_type = 'TEAM' AND pa.team_id = tm2.team_id)
                )
              WHERE tm.team_id = ?
+               AND COALESCE(pa.course_id, 0) = ?
                AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
              LIMIT 1`,
-            [targetId]
+            [targetId, courseScopeId]
         );
         if (memberConflicts.length > 0) {
             throw new AppError(
-                `Team member "${memberConflicts[0].name}" already has an active allocation (${memberConflicts[0].allocation_code}).`,
+                `Team member "${memberConflicts[0].name}" already has an active allocation (${memberConflicts[0].allocation_code}) in this course.`,
                 409
             );
         }
@@ -118,19 +243,23 @@ const assertTargetHasNoActiveAllocation = async (connection, targetType, targetI
     const [studentAllocations] = await connection.execute(
         `SELECT pa.id, pa.allocation_code
          FROM project_allocations pa
-         WHERE pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
+         WHERE COALESCE(pa.course_id, 0) = ?
+           AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
            AND (
                (pa.target_type = 'STUDENT' AND pa.student_id = ?)
                OR (pa.target_type = 'TEAM' AND pa.team_id IN (
-                   SELECT tm.team_id FROM team_members tm WHERE tm.student_id = ?
+                   SELECT tm.team_id
+                   FROM team_members tm
+                   INNER JOIN teams tt ON tt.id = tm.team_id
+                   WHERE tm.student_id = ? AND COALESCE(tt.course_id, 0) = ?
                ))
            )
          LIMIT 1 FOR UPDATE`,
-        [targetId, targetId]
+        [courseScopeId, targetId, targetId, courseScopeId]
     );
     if (studentAllocations.length > 0) {
         throw new AppError(
-            `Student "${studentRows[0].name}" already has an active allocation (${studentAllocations[0].allocation_code}).`,
+            `Student "${studentRows[0].name}" already has an active allocation (${studentAllocations[0].allocation_code}) in this course.`,
             409
         );
     }
@@ -143,6 +272,101 @@ const assertTargetHasNoActiveAllocation = async (connection, targetType, targetI
 };
 
 /**
+ * Shared guard enforcing cross-course project rules:
+ * 1. Same student(s) cannot hold or reuse the same project twice across courses.
+ * 2. When course has allow_cross_course_repick = FALSE, project cannot be picked if already used in another course.
+ * 3. Within the same course, !allow_multiple_teams allows only one active target.
+ */
+const assertProjectEligibleForStudentsAndCourse = async (
+    connection,
+    { project, course, targetStudentIds }
+) => {
+    const cleanIds = [...new Set((targetStudentIds || []).map(Number).filter((id) => id > 0))];
+    if (cleanIds.length > 0) {
+        const placeholders = cleanIds.map(() => "?").join(", ");
+        const [dupStudentRows] = await connection.execute(
+            `SELECT COALESCE(stu.name, mstu.name) AS studentName,
+                    pa.allocation_code AS allocationCode,
+                    c.course_code AS courseCode
+             FROM project_allocations pa
+             LEFT JOIN users stu ON pa.target_type = 'STUDENT' AND stu.id = pa.student_id
+             LEFT JOIN team_members tm ON pa.target_type = 'TEAM' AND tm.team_id = pa.team_id
+             LEFT JOIN users mstu ON mstu.id = tm.student_id
+             LEFT JOIN courses c ON c.id = pa.course_id
+             WHERE pa.project_id = ?
+               AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+               AND (
+                   (pa.target_type = 'STUDENT' AND pa.student_id IN (${placeholders}))
+                   OR (pa.target_type = 'TEAM' AND tm.student_id IN (${placeholders}))
+               )
+             LIMIT 1 FOR UPDATE`,
+            [project.id, ...cleanIds, ...cleanIds]
+        );
+        if (dupStudentRows.length > 0) {
+            const hit = dupStudentRows[0];
+            throw new AppError(
+                `Student "${hit.studentName}" already selected or worked on project "${project.project_code}" (${hit.allocationCode}${hit.courseCode ? ` in ${hit.courseCode}` : ""}). The same student cannot pick the same project twice across courses.`,
+                409
+            );
+        }
+    }
+
+    if (course) {
+        if (!course.allow_cross_course_repick) {
+            const [otherCourseAlloc] = await connection.execute(
+                `SELECT pa.allocation_code AS allocationCode, c.course_code AS courseCode
+                 FROM project_allocations pa
+                 LEFT JOIN courses c ON c.id = pa.course_id
+                 WHERE pa.project_id = ?
+                   AND (pa.course_id IS NULL OR pa.course_id <> ?)
+                   AND pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+                 LIMIT 1 FOR UPDATE`,
+                [project.id, course.id]
+            );
+            if (otherCourseAlloc.length > 0) {
+                throw new AppError(
+                    `Course "${course.course_code}" allows unique unassigned projects only, and "${project.project_code}" is already assigned${otherCourseAlloc[0].courseCode ? ` in ${otherCourseAlloc[0].courseCode}` : ""} (${otherCourseAlloc[0].allocationCode}).`,
+                    409
+                );
+            }
+        }
+
+        if (!project.allow_multiple_teams) {
+            const [sameCourseAlloc] = await connection.execute(
+                `SELECT allocation_code
+                 FROM project_allocations
+                 WHERE project_id = ?
+                   AND course_id = ?
+                   AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
+                 LIMIT 1 FOR UPDATE`,
+                [project.id, course.id]
+            );
+            if (sameCourseAlloc.length > 0) {
+                throw new AppError(
+                    `Project "${project.project_code}" is already allocated (${sameCourseAlloc[0].allocation_code}) in course "${course.course_code}" and does not allow multiple teams.`,
+                    409
+                );
+            }
+        }
+    } else if (!project.allow_multiple_teams) {
+        const [legacyAlloc] = await connection.execute(
+            `SELECT allocation_code
+             FROM project_allocations
+             WHERE project_id = ?
+               AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
+             LIMIT 1 FOR UPDATE`,
+            [project.id]
+        );
+        if (legacyAlloc.length > 0) {
+            throw new AppError(
+                `Project "${project.project_code}" is already assigned (${legacyAlloc[0].allocation_code}) and does not allow multiple teams.`,
+                409
+            );
+        }
+    }
+};
+
+/**
  * Core reusable transactional helper (also usable by Person 5 during concern reassignment).
  * Expects caller to manage connection transaction (beginTransaction / commit / rollback).
  */
@@ -150,6 +374,7 @@ export const createAllocationWithMilestones = async (
     connection,
     {
         projectId,
+        courseId = null,
         targetType,
         targetId,
         facultyId,
@@ -169,7 +394,7 @@ export const createAllocationWithMilestones = async (
         throw new AppError("Invalid allocation type.", 400);
     }
 
-    const targetMeta = await assertTargetHasNoActiveAllocation(connection, targetType, targetId);
+    const targetMeta = await assertTargetHasNoActiveAllocation(connection, targetType, targetId, courseId);
 
     const assignedDateSql = toSqlDate(assignedDate) || toSqlDate(new Date());
     const deadlineDateSql = toSqlDate(deadlineDate);
@@ -196,13 +421,14 @@ export const createAllocationWithMilestones = async (
 
     const [insertResult] = await connection.execute(
         `INSERT INTO project_allocations (
-            allocation_code, project_id, target_type, team_id, student_id,
+            allocation_code, project_id, course_id, target_type, team_id, student_id,
             faculty_id, allocation_type, status, progress_percent,
             batch, assigned_date, deadline_date, remarks
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
             tempCode,
             projectId,
+            courseId || null,
             targetType,
             targetType === "TEAM" ? targetId : null,
             targetType === "STUDENT" ? targetId : null,
@@ -244,9 +470,19 @@ export const createAllocationWithMilestones = async (
         milestoneParams
     );
 
+    let effectiveNextAvailability = nextAvailabilityStatus;
+    if (courseId && nextAvailabilityStatus !== "AVAILABLE") {
+        const [[repickCourse]] = await connection.execute(
+            `SELECT COUNT(*) AS cnt FROM courses WHERE is_active = TRUE AND allow_cross_course_repick = TRUE`
+        );
+        if (Number(repickCourse?.cnt || 0) > 0) {
+            effectiveNextAvailability = "AVAILABLE";
+        }
+    }
+
     await connection.execute(
         `UPDATE project_ideas SET availability_status = ? WHERE id = ?`,
-        [nextAvailabilityStatus, projectId]
+        [effectiveNextAvailability, projectId]
     );
 
     if (facultyId) {
@@ -283,9 +519,37 @@ export const createAllocationWithMilestones = async (
 };
 
 /**
- * Fetches approved projects, teams, and students for the Faculty 2-Step Assignment wizard.
+ * Fetches project ideas, teams, students, and active courses for the Faculty 2-Step Assignment wizard.
  */
-export const getAssignmentOptions = async () => {
+export const getAssignmentOptions = async ({ courseId = null } = {}) => {
+    const [courseRows] = await db.execute(
+        `SELECT c.id, c.course_code AS courseCode, c.title,
+                c.applies_to_all_sections AS appliesToAllSections,
+                c.allow_cross_course_repick AS allowCrossCourseRepick
+         FROM courses c
+         WHERE c.is_active = TRUE
+         ORDER BY c.created_at DESC, c.id DESC`
+    );
+    const [csRows] = await db.execute(`SELECT course_id AS courseId, section FROM course_sections`);
+    const csMap = new Map();
+    for (const r of csRows) {
+        if (!csMap.has(r.courseId)) csMap.set(r.courseId, []);
+        csMap.get(r.courseId).push(r.section);
+    }
+    const courses = courseRows.map((c) => ({
+        ...c,
+        appliesToAllSections: Boolean(c.appliesToAllSections),
+        allowCrossCourseRepick: Boolean(c.allowCrossCourseRepick),
+        sections: c.appliesToAllSections ? [] : csMap.get(c.id) || []
+    }));
+
+    const parsedCourseId = courseId ? Number(courseId) : null;
+    const activeCourse =
+        parsedCourseId && courses.find((c) => c.id === parsedCourseId)
+            ? courses.find((c) => c.id === parsedCourseId)
+            : courses[0] || null;
+    const courseScopeId = activeCourse ? activeCourse.id : 0;
+
     // Execute all independent queries in parallel to minimize remote DB RTTs
     const [
         [projects],
@@ -293,7 +557,8 @@ export const getAssignmentOptions = async () => {
         [teams],
         [students],
         [facultyRows],
-        [batchRows]
+        [batchRows],
+        [activeAllocationRows]
     ] = await Promise.all([
         db.execute(
             `SELECT
@@ -317,7 +582,7 @@ export const getAssignmentOptions = async () => {
              LEFT JOIN lookup_tags sdg ON sdg.id = pi.sdg_id
              LEFT JOIN lookup_tags dom ON dom.id = pi.domain_id
              LEFT JOIN project_allocations pa ON pa.project_id = pi.id
-             WHERE pi.approval_status = 'APPROVED' AND pi.deleted_at IS NULL
+             WHERE pi.deleted_at IS NULL
              GROUP BY
                 pi.id, pi.project_code, pi.title, pi.description,
                 pi.contributor_type, pi.faculty_id, pi.difficulty,
@@ -333,16 +598,19 @@ export const getAssignmentOptions = async () => {
                 t.team_code AS teamCode,
                 t.team_name AS teamName,
                 t.batch,
+                t.course_id AS courseId,
                 leader.name AS leaderName,
                 COUNT(DISTINCT tm.student_id) AS memberCount,
-                MAX(CASE WHEN pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS') THEN pa.allocation_code END) AS activeAllocationCode
+                MAX(CASE WHEN pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS') AND COALESCE(pa.course_id, 0) = ? THEN pa.allocation_code END) AS activeAllocationCode
              FROM teams t
              INNER JOIN users leader ON leader.id = t.leader_student_id
              LEFT JOIN team_members tm ON tm.team_id = t.id
              LEFT JOIN project_allocations pa
                ON pa.target_type = 'TEAM' AND pa.team_id = t.id AND pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS')
-             GROUP BY t.id, t.team_code, t.team_name, t.batch, leader.name
-             ORDER BY t.team_code ASC`
+             ${activeCourse ? "WHERE t.course_id = ? OR t.course_id IS NULL" : ""}
+             GROUP BY t.id, t.team_code, t.team_name, t.batch, t.course_id, leader.name
+             ORDER BY t.team_code ASC`,
+            activeCourse ? [courseScopeId, activeCourse.id] : [courseScopeId]
         ),
         db.execute(
             `SELECT
@@ -353,8 +621,8 @@ export const getAssignmentOptions = async () => {
                 u.section,
                 COALESCE(MAX(sp.batch), '2025-27') AS batch,
                 MAX(sp.semester) AS semester,
-                MAX(tm.team_id) AS teamId,
-                MAX(CASE WHEN pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS') THEN pa.allocation_code END) AS activeAllocationCode
+                MAX(CASE WHEN tm.course_scope_id = ? THEN tm.team_id END) AS teamId,
+                MAX(CASE WHEN pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS') AND COALESCE(pa.course_id, 0) = ? THEN pa.allocation_code END) AS activeAllocationCode
              FROM users u
              LEFT JOIN student_profiles sp ON sp.user_id = u.id
              LEFT JOIN team_members tm ON tm.student_id = u.id
@@ -363,10 +631,12 @@ export const getAssignmentOptions = async () => {
                    (pa.target_type = 'STUDENT' AND pa.student_id = u.id)
                    OR (pa.target_type = 'TEAM' AND pa.team_id = tm.team_id)
                )
+               AND COALESCE(pa.course_id, 0) = ?
                AND pa.status IN ('PENDING_APPROVAL','ASSIGNED','IN_PROGRESS')
              WHERE u.role = 'STUDENT' AND u.account_status IN ('ACTIVE', 'PENDING_ACTIVATION')
              GROUP BY u.id, u.name, u.email, u.college_id, u.section
-             ORDER BY u.name ASC`
+             ORDER BY u.name ASC`,
+            [courseScopeId, courseScopeId, courseScopeId]
         ),
         db.execute(
             `SELECT
@@ -395,6 +665,33 @@ export const getAssignmentOptions = async () => {
                  SELECT batch FROM project_allocations WHERE batch IS NOT NULL AND TRIM(batch) <> ''
              ) AS all_batches
              ORDER BY batch DESC`
+        ),
+        db.execute(
+            `SELECT
+                pa.id,
+                pa.allocation_code AS allocationCode,
+                pa.project_id AS projectId,
+                pa.course_id AS courseId,
+                c.course_code AS courseCode,
+                pa.target_type AS targetType,
+                pa.team_id AS teamId,
+                pa.student_id AS studentId,
+                COALESCE(t.team_name, stu.name) AS targetName,
+                COALESCE(t.team_code, stu.college_id) AS targetCode,
+                pa.faculty_id AS facultyId,
+                fac.name AS facultyName,
+                pa.allocation_type AS allocationType,
+                pa.status,
+                pa.batch,
+                DATE_FORMAT(pa.assigned_date, '%Y-%m-%d') AS assignedDate,
+                DATE_FORMAT(pa.deadline_date, '%Y-%m-%d') AS deadlineDate
+             FROM project_allocations pa
+             LEFT JOIN courses c ON c.id = pa.course_id
+             LEFT JOIN teams t ON t.id = pa.team_id
+             LEFT JOIN users stu ON stu.id = pa.student_id
+             LEFT JOIN users fac ON fac.id = pa.faculty_id
+             WHERE pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+             ORDER BY pa.created_at DESC, pa.id DESC`
         )
     ]);
 
@@ -404,15 +701,53 @@ export const getAssignmentOptions = async () => {
         techMap.get(row.projectId).push(row.techName);
     }
 
-    const formattedProjects = projects.map((p) => ({
-        ...p,
-        allowMultipleTeams: Boolean(p.allowMultipleTeams),
-        activeAllocationsCount: Number(p.activeAllocationsCount || 0),
-        techStack: techMap.get(p.id) || []
-    }));
+    const activeAllocMap = new Map();
+    for (const alloc of activeAllocationRows) {
+        if (!activeAllocMap.has(alloc.projectId)) activeAllocMap.set(alloc.projectId, []);
+        activeAllocMap.get(alloc.projectId).push(alloc);
+    }
+
+    const formattedProjects = projects.map((p) => {
+        const allAllocs = activeAllocMap.get(p.id) || [];
+        const courseAllocs = activeCourse
+            ? allAllocs.filter(
+                  (a) =>
+                      Number(a.courseId || 0) === activeCourse.id &&
+                      ["PENDING_APPROVAL", "ASSIGNED", "IN_PROGRESS"].includes(a.status)
+              )
+            : allAllocs.filter((a) => ["PENDING_APPROVAL", "ASSIGNED", "IN_PROGRESS"].includes(a.status));
+        const otherCourseAllocs = activeCourse
+            ? allAllocs.filter((a) => Number(a.courseId || 0) !== activeCourse.id)
+            : [];
+
+        const blockedUniqueCourse =
+            Boolean(activeCourse && !activeCourse.allowCrossCourseRepick && otherCourseAllocs.length > 0);
+        const blockedIntraCourse =
+            !p.allowMultipleTeams && courseAllocs.length > 0;
+
+        let courseUnavailableReason = "";
+        if (blockedUniqueCourse) {
+            courseUnavailableReason = `Unique unassigned projects only: already assigned in ${otherCourseAllocs[0].courseCode || "another course"}.`;
+        } else if (blockedIntraCourse) {
+            courseUnavailableReason = `Already assigned (${courseAllocs[0].allocationCode}) in ${activeCourse ? activeCourse.courseCode : "this course"}.`;
+        }
+
+        return {
+            ...p,
+            allowMultipleTeams: Boolean(p.allowMultipleTeams),
+            activeAllocationsCount: courseAllocs.length,
+            totalAllocationsCount: allAllocs.length,
+            activeAllocations: courseAllocs,
+            allAllocations: allAllocs,
+            courseUnavailableReason,
+            techStack: techMap.get(p.id) || []
+        };
+    });
 
     const batches = batchRows.map((row) => row.batch).filter(Boolean);
     return {
+        courses,
+        activeCourseId: activeCourse ? activeCourse.id : null,
         projects: formattedProjects,
         teams: teams.map((t) => ({
             ...t,
@@ -437,6 +772,7 @@ export const getAssignmentOptions = async () => {
  */
 export const facultyAssignProject = async ({
     projectId,
+    courseId = null,
     targets,
     facultyId,
     actorUser,
@@ -469,6 +805,8 @@ export const facultyAssignProject = async ({
     try {
         await connection.beginTransaction();
 
+        const course = await resolveCourseRecord(connection, courseId);
+
         let resolvedFacultyId = null;
         if (actorUser?.role === "FACULTY") {
             resolvedFacultyId = actorUser.id;
@@ -499,32 +837,32 @@ export const facultyAssignProject = async ({
         }
 
         const project = projectRows[0];
-        if (project.approval_status !== "APPROVED") {
-            throw new AppError("Only approved project ideas can be assigned.", 400);
+
+        if (!project.allow_multiple_teams && deduplicatedTargets.length > 1) {
+            throw new AppError(
+                `Project "${project.project_code}" does not allow multiple teams/targets.`,
+                409
+            );
         }
 
-        if (!project.allow_multiple_teams) {
-            if (deduplicatedTargets.length > 1) {
-                throw new AppError(
-                    `Project "${project.project_code}" does not allow multiple teams/targets.`,
-                    409
+        const targetStudentIds = [];
+        for (const t of deduplicatedTargets) {
+            if (t.targetType === "TEAM") {
+                const [members] = await connection.execute(
+                    `SELECT student_id FROM team_members WHERE team_id = ?`,
+                    [t.targetId]
                 );
-            }
-            const [existingActive] = await connection.execute(
-                `SELECT allocation_code
-                 FROM project_allocations
-                 WHERE project_id = ?
-                   AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
-                 LIMIT 1 FOR UPDATE`,
-                [projectId]
-            );
-            if (existingActive.length > 0) {
-                throw new AppError(
-                    `Project "${project.project_code}" is already assigned (${existingActive[0].allocation_code}) and does not allow multiple teams.`,
-                    409
-                );
+                targetStudentIds.push(...members.map((m) => m.student_id));
+            } else {
+                targetStudentIds.push(t.targetId);
             }
         }
+
+        await assertProjectEligibleForStudentsAndCourse(connection, {
+            project,
+            course,
+            targetStudentIds
+        });
 
         const createdAllocations = [];
         const allNotifiedStudents = [];
@@ -532,6 +870,7 @@ export const facultyAssignProject = async ({
         for (const target of deduplicatedTargets) {
             const created = await createAllocationWithMilestones(connection, {
                 projectId: project.id,
+                courseId: course ? course.id : null,
                 targetType: target.targetType,
                 targetId: target.targetId,
                 facultyId: resolvedFacultyId,
@@ -547,11 +886,12 @@ export const facultyAssignProject = async ({
             allNotifiedStudents.push(...created.studentIds);
         }
 
+        const courseTag = course ? ` (${course.course_code})` : "";
         await insertNotifications(
             connection,
             allNotifiedStudents,
             "Project Assigned",
-            `You have been assigned project "${project.title}" (${project.project_code}).`
+            `You have been assigned project "${project.title}" (${project.project_code})${courseTag}.`
         );
 
         if (resolvedFacultyId && Number(resolvedFacultyId) !== Number(actorUser?.id)) {
@@ -559,7 +899,7 @@ export const facultyAssignProject = async ({
                 connection,
                 [resolvedFacultyId],
                 "Assigned as Faculty Mentor",
-                `You have been assigned to supervise "${project.title}" (${project.project_code}) for ${createdAllocations.length} target(s).`
+                `You have been assigned to supervise "${project.title}" (${project.project_code})${courseTag} for ${createdAllocations.length} target(s).`
             );
         }
 
@@ -584,14 +924,34 @@ export const facultyAssignProject = async ({
 /**
  * Student self-selection with SELECT ... FOR UPDATE concurrency protection (NFR-02).
  */
-export const studentSelectProject = async ({ studentUserId, projectId, remarks = null }) => {
+export const studentSelectProject = async ({ studentUserId, projectId, courseId = null, remarks = null }) => {
     if (!projectId) {
         throw new AppError("Project ID is required.", 400);
+    }
+
+    const availableStudentCourses = await getCoursesForUser({
+        actorUser: { id: studentUserId, role: "STUDENT" }
+    });
+    let chosenCourseId =
+        courseId !== null && courseId !== undefined && String(courseId).trim() !== ""
+            ? Number(courseId)
+            : null;
+    if (!chosenCourseId && availableStudentCourses.length > 0) {
+        if (availableStudentCourses.length === 1) {
+            chosenCourseId = availableStudentCourses[0].id;
+        } else {
+            throw new AppError("Please choose the course you are selecting this project for.", 400);
+        }
+    }
+    if (chosenCourseId && !availableStudentCourses.some((c) => c.id === chosenCourseId)) {
+        throw new AppError("Selected course is not active or not assigned to your class section.", 403);
     }
 
     const connection = await db.getConnection();
     try {
         await connection.beginTransaction();
+
+        const course = await resolveCourseRecord(connection, chosenCourseId);
 
         // Enforce configurable business rules (BR-01, BR-02, BR-03)
         const [settingsRows] = await connection.execute(
@@ -634,38 +994,43 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
         }
 
         const project = projectRows[0];
-        if (project.approval_status !== "APPROVED") {
-            throw new AppError("This project idea has not been approved yet.", 400);
+
+        if (!course) {
+            const isAvailableForSelection =
+                project.availability_status === "AVAILABLE" ||
+                (Boolean(project.allow_multiple_teams) && project.availability_status === "SELECTED");
+
+            if (!isAvailableForSelection) {
+                throw new AppError(
+                    `Project "${project.project_code}" is no longer available for selection.`,
+                    409
+                );
+            }
         }
 
-        const isAvailableForSelection =
-            project.availability_status === "AVAILABLE" ||
-            (Boolean(project.allow_multiple_teams) && project.availability_status === "SELECTED");
+        const studentRules = await resolveEffectiveClassRules({ studentUserId, connection });
+        const courseScopeId = course ? course.id : 0;
 
-        if (!isAvailableForSelection) {
-            throw new AppError(
-                `Project "${project.project_code}" is no longer available for selection.`,
-                409
-            );
-        }
-
-        // Determine if student belongs to a team
-        const [teamMemberships] = await connection.execute(
-            `SELECT t.id AS team_id, t.team_name, t.leader_student_id, t.assigned_faculty_id, t.batch,
-                    leader.name AS leader_name
-             FROM team_members tm
-             INNER JOIN teams t ON t.id = tm.team_id
-             INNER JOIN users leader ON leader.id = t.leader_student_id
-             WHERE tm.student_id = ?
-             LIMIT 1`,
-            [studentUserId]
-        );
+        // Determine if student belongs to a team for this course (only applicable in TEAM allocation mode)
+        const [teamMemberships] = studentRules.canFormTeams
+            ? await connection.execute(
+                  `SELECT t.id AS team_id, t.team_name, t.leader_student_id, t.assigned_faculty_id, t.batch,
+                          leader.name AS leader_name
+                   FROM team_members tm
+                   INNER JOIN teams t ON t.id = tm.team_id
+                   INNER JOIN users leader ON leader.id = t.leader_student_id
+                   WHERE tm.student_id = ? AND tm.course_scope_id = ?
+                   LIMIT 1`,
+                  [studentUserId, courseScopeId]
+              )
+            : [[]];
 
         let targetType = "STUDENT";
         let targetId = studentUserId;
         let resolvedBatch = null;
         let supervisorId = project.faculty_id || null;
         let teamLeaderName = "";
+        let targetStudentIds = [studentUserId];
 
         if (teamMemberships.length > 0) {
             const team = teamMemberships[0];
@@ -680,6 +1045,11 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
             resolvedBatch = team.batch;
             supervisorId = supervisorId || team.assigned_faculty_id || null;
             teamLeaderName = team.leader_name || "Your Team Leader";
+            const [mRows] = await connection.execute(
+                `SELECT student_id FROM team_members WHERE team_id = ?`,
+                [team.team_id]
+            );
+            targetStudentIds = mRows.map((m) => m.student_id);
         } else {
             const [profileRows] = await connection.execute(
                 `SELECT batch, assigned_faculty_id FROM student_profiles WHERE user_id = ? LIMIT 1`,
@@ -689,9 +1059,16 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
             supervisorId = supervisorId || profileRows[0]?.assigned_faculty_id || null;
         }
 
+        await assertProjectEligibleForStudentsAndCourse(connection, {
+            project,
+            course,
+            targetStudentIds
+        });
+
         const pendingApproval = Boolean(settings.require_faculty_approval);
         const created = await createAllocationWithMilestones(connection, {
             projectId: project.id,
+            courseId: course ? course.id : null,
             targetType,
             targetId,
             facultyId: supervisorId,
@@ -745,6 +1122,129 @@ export const studentSelectProject = async ({ studentUserId, projectId, remarks =
 /**
  * Faculty/Admin approves or rejects a PENDING_APPROVAL student self-selection.
  */
+const getAllocationStudentRecipients = async (connection, allocation) => {
+    if (allocation.target_type === "TEAM" && allocation.team_id) {
+        const [members] = await connection.execute(
+            `SELECT student_id FROM team_members WHERE team_id = ?`,
+            [allocation.team_id]
+        );
+        return members.map((m) => m.student_id);
+    }
+    return allocation.student_id ? [allocation.student_id] : [];
+};
+
+const applyAllocationDecisionInTx = async (connection, allocation, { decision, remarks }) => {
+    const studentRecipients = await getAllocationStudentRecipients(connection, allocation);
+
+    if (decision === "APPROVE") {
+        const today = toSqlDate(new Date());
+        await connection.execute(
+            `UPDATE allocation_milestones
+             SET status = 'COMPLETED', completed_at = COALESCE(completed_at, ?)
+             WHERE allocation_id = ? AND stage_order = 1`,
+            [today, allocation.id]
+        );
+        await connection.execute(
+            `UPDATE allocation_milestones
+             SET status = CASE WHEN status = 'UPCOMING' THEN 'CURRENT' ELSE status END
+             WHERE allocation_id = ? AND stage_order = 2`,
+            [allocation.id]
+        );
+        const [milestoneRows] = await connection.execute(
+            `SELECT status FROM allocation_milestones WHERE allocation_id = ?`,
+            [allocation.id]
+        );
+        const completedCount = milestoneRows.filter((m) => m.status === "COMPLETED").length;
+        const nextProgress = Math.max(
+            Math.round((1 / MILESTONE_STAGES.length) * 100),
+            Math.round((completedCount / MILESTONE_STAGES.length) * 100)
+        );
+        await connection.execute(
+            `UPDATE project_allocations
+             SET status = 'IN_PROGRESS',
+                 progress_percent = ?,
+                 remarks = COALESCE(?, remarks)
+             WHERE id = ?`,
+            [nextProgress, remarks ? String(remarks).trim() : null, allocation.id]
+        );
+
+        await insertNotifications(
+            connection,
+            studentRecipients,
+            "Project Selection Approved",
+            `Your selection of "${allocation.project_title}" (${allocation.allocation_code}) was approved.`
+        );
+        return;
+    }
+
+    await connection.execute(
+        `UPDATE project_allocations
+         SET status = 'CHANGED',
+             progress_percent = 0,
+             remarks = COALESCE(?, remarks)
+         WHERE id = ?`,
+        [remarks ? String(remarks).trim() : "Selection rejected by faculty", allocation.id]
+    );
+
+    const [remaining] = await connection.execute(
+        `SELECT id FROM project_allocations
+         WHERE project_id = ? AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
+         LIMIT 1`,
+        [allocation.project_id]
+    );
+    if (remaining.length === 0) {
+        await connection.execute(
+            `UPDATE project_ideas SET availability_status = 'AVAILABLE' WHERE id = ?`,
+            [allocation.project_id]
+        );
+    }
+
+    await insertNotifications(
+        connection,
+        studentRecipients,
+        "Project Selection Rejected",
+        `Your selection request for "${allocation.project_title}" (${allocation.allocation_code}) was declined.`
+    );
+};
+
+const deleteAllocationInTx = async (connection, allocation) => {
+    const studentRecipients = await getAllocationStudentRecipients(connection, allocation);
+
+    await connection.execute(`DELETE FROM student_concerns WHERE allocation_id = ?`, [allocation.id]);
+    await connection.execute(`DELETE FROM project_allocations WHERE id = ?`, [allocation.id]);
+
+    const [remaining] = await connection.execute(
+        `SELECT id FROM project_allocations
+         WHERE project_id = ? AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
+         LIMIT 1`,
+        [allocation.project_id]
+    );
+    if (remaining.length === 0) {
+        await connection.execute(
+            `UPDATE project_ideas SET availability_status = 'AVAILABLE' WHERE id = ?`,
+            [allocation.project_id]
+        );
+    }
+
+    await insertNotifications(
+        connection,
+        studentRecipients,
+        "Project Allocation Removed",
+        `Your allocation for "${allocation.project_title}" (${allocation.allocation_code}) was removed by faculty.`
+    );
+
+    return {
+        id: Number(allocation.id),
+        allocationCode: allocation.allocation_code,
+        projectId: allocation.project_id,
+        projectCode: allocation.project_code,
+        projectTitle: allocation.project_title
+    };
+};
+
+/**
+ * Faculty/Admin approves or rejects a student-selected project allocation.
+ */
 export const decidePendingAllocation = async ({ allocationId, decision, actorUser, remarks }) => {
     if (!["APPROVE", "REJECT"].includes(decision)) {
         throw new AppError("Decision must be APPROVE or REJECT.", 400);
@@ -767,88 +1267,159 @@ export const decidePendingAllocation = async ({ allocationId, decision, actorUse
         }
 
         const allocation = rows[0];
-        if (actorUser.role === "FACULTY" && Number(allocation.faculty_id) !== Number(actorUser.id)) {
-            throw new AppError("You can only review allocations assigned to you.", 403);
+        const canManage = await canFacultyManageAllocation(connection, actorUser, allocation);
+        if (actorUser.role === "FACULTY" && !canManage) {
+            throw new AppError("You can only review allocations assigned to you or your section.", 403);
         }
-        if (allocation.status !== "PENDING_APPROVAL") {
-            throw new AppError("Only allocations pending approval can be reviewed.", 400);
-        }
-
-        const studentRecipients = [];
-        if (allocation.target_type === "TEAM" && allocation.team_id) {
-            const [members] = await connection.execute(
-                `SELECT student_id FROM team_members WHERE team_id = ?`,
-                [allocation.team_id]
-            );
-            studentRecipients.push(...members.map((m) => m.student_id));
-        } else if (allocation.student_id) {
-            studentRecipients.push(allocation.student_id);
+        if (!["PENDING_APPROVAL", "ASSIGNED"].includes(allocation.status)) {
+            throw new AppError("Only pending or newly assigned allocations can be reviewed.", 400);
         }
 
-        if (decision === "APPROVE") {
-            const today = toSqlDate(new Date());
-            await connection.execute(
-                `UPDATE allocation_milestones
-                 SET status = 'COMPLETED', completed_at = ?
-                 WHERE allocation_id = ? AND stage_order = 1`,
-                [today, allocationId]
-            );
-            await connection.execute(
-                `UPDATE allocation_milestones
-                 SET status = 'CURRENT'
-                 WHERE allocation_id = ? AND stage_order = 2`,
-                [allocationId]
-            );
-            const initialProgress = Math.round((1 / MILESTONE_STAGES.length) * 100);
-            await connection.execute(
-                `UPDATE project_allocations
-                 SET status = 'IN_PROGRESS',
-                     progress_percent = ?,
-                     remarks = COALESCE(?, remarks)
-                 WHERE id = ?`,
-                [initialProgress, remarks ? String(remarks).trim() : null, allocationId]
-            );
-
-            await insertNotifications(
-                connection,
-                studentRecipients,
-                "Project Selection Approved",
-                `Your selection of "${allocation.project_title}" (${allocation.allocation_code}) was approved.`
-            );
-        } else {
-            await connection.execute(
-                `UPDATE project_allocations
-                 SET status = 'CHANGED',
-                     progress_percent = 0,
-                     remarks = COALESCE(?, remarks)
-                 WHERE id = ?`,
-                [remarks ? String(remarks).trim() : "Selection rejected by faculty", allocationId]
-            );
-
-            // Revert project availability if no active allocations remain on this project
-            const [remaining] = await connection.execute(
-                `SELECT id FROM project_allocations
-                 WHERE project_id = ? AND status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS')
-                 LIMIT 1`,
-                [allocation.project_id]
-            );
-            if (remaining.length === 0) {
-                await connection.execute(
-                    `UPDATE project_ideas SET availability_status = 'AVAILABLE' WHERE id = ?`,
-                    [allocation.project_id]
-                );
-            }
-
-            await insertNotifications(
-                connection,
-                studentRecipients,
-                "Project Selection Rejected",
-                `Your selection request for "${allocation.project_title}" (${allocation.allocation_code}) was declined.`
-            );
-        }
+        await applyAllocationDecisionInTx(connection, allocation, { decision, remarks });
 
         await connection.commit();
         return getAllocationById(allocationId, actorUser);
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+};
+
+/**
+ * Faculty/Admin permanently removes an allocation record and reverts project availability if unused.
+ */
+export const deleteAllocationByFaculty = async ({ allocationId, actorUser }) => {
+    const numericId = Number(allocationId);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+        throw new AppError("Invalid allocation ID.", 400);
+    }
+
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const [rows] = await connection.execute(
+            `SELECT pa.*, pi.title AS project_title, pi.project_code
+             FROM project_allocations pa
+             INNER JOIN project_ideas pi ON pi.id = pa.project_id
+             WHERE pa.id = ?
+             LIMIT 1 FOR UPDATE`,
+            [numericId]
+        );
+        if (rows.length === 0) {
+            throw new AppError("Allocation record not found.", 404);
+        }
+
+        const allocation = rows[0];
+        const canManage = await canFacultyManageAllocation(connection, actorUser, allocation);
+        if (actorUser.role === "FACULTY" && !canManage) {
+            throw new AppError("You can only delete allocations belonging to you or your section.", 403);
+        }
+
+        const deleted = await deleteAllocationInTx(connection, allocation);
+        await connection.commit();
+        return deleted;
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+};
+
+/**
+ * Bulk approve or delete multiple student/team allocations from Faculty/Admin selection tables.
+ */
+export const bulkManageAllocations = async ({ allocationIds, action, actorUser, remarks }) => {
+    const normalizedAction = String(action || "").trim().toUpperCase();
+    if (!["APPROVE", "DELETE"].includes(normalizedAction)) {
+        throw new AppError("Bulk action must be APPROVE or DELETE.", 400);
+    }
+
+    const uniqueIds = [
+        ...new Set(
+            (Array.isArray(allocationIds) ? allocationIds : [])
+                .map((id) => Number(id))
+                .filter((id) => Number.isInteger(id) && id > 0)
+        )
+    ];
+
+    if (uniqueIds.length === 0) {
+        throw new AppError("Select at least one allocation record first.", 400);
+    }
+    if (uniqueIds.length > 200) {
+        throw new AppError("Bulk action supports up to 200 allocations at a time.", 400);
+    }
+
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const placeholders = uniqueIds.map(() => "?").join(",");
+        const [rows] = await connection.execute(
+            `SELECT pa.*, pi.title AS project_title, pi.project_code
+             FROM project_allocations pa
+             INNER JOIN project_ideas pi ON pi.id = pa.project_id
+             WHERE pa.id IN (${placeholders})
+             ORDER BY pa.id ASC
+             FOR UPDATE`,
+            uniqueIds
+        );
+
+        if (rows.length === 0) {
+            throw new AppError("No matching allocation records were found.", 404);
+        }
+
+        for (const allocation of rows) {
+            const canManage = await canFacultyManageAllocation(connection, actorUser, allocation);
+            if (actorUser.role === "FACULTY" && !canManage) {
+                throw new AppError(
+                    `You do not have permission to manage allocation ${allocation.allocation_code}.`,
+                    403
+                );
+            }
+        }
+
+        const processedItems = [];
+        const skipped = [];
+
+        for (const allocation of rows) {
+            if (normalizedAction === "APPROVE") {
+                if (!["PENDING_APPROVAL", "ASSIGNED"].includes(allocation.status)) {
+                    skipped.push({
+                        id: allocation.id,
+                        allocationCode: allocation.allocation_code,
+                        reason: `Status is ${allocation.status}`
+                    });
+                    continue;
+                }
+                await applyAllocationDecisionInTx(connection, allocation, {
+                    decision: "APPROVE",
+                    remarks
+                });
+                processedItems.push({
+                    id: Number(allocation.id),
+                    allocationCode: allocation.allocation_code,
+                    projectCode: allocation.project_code,
+                    projectTitle: allocation.project_title
+                });
+            } else {
+                const deleted = await deleteAllocationInTx(connection, allocation);
+                processedItems.push(deleted);
+            }
+        }
+
+        await connection.commit();
+        return {
+            action: normalizedAction,
+            totalRequested: uniqueIds.length,
+            processedCount: processedItems.length,
+            processedIds: processedItems.map((item) => item.id),
+            processedItems,
+            skipped
+        };
     } catch (error) {
         await connection.rollback();
         throw error;
@@ -872,6 +1443,14 @@ const buildLedgerWhereClause = (filters, actorUser) => {
     if (filters.batch) {
         conditions.push("pa.batch = ?");
         params.push(filters.batch);
+    }
+
+    if (filters.courseId !== undefined && filters.courseId !== null && String(filters.courseId).trim() !== "") {
+        const numericCourseId = Number(filters.courseId);
+        if (Number.isInteger(numericCourseId) && numericCourseId > 0) {
+            conditions.push("pa.course_id = ?");
+            params.push(numericCourseId);
+        }
     }
 
     if (filters.allocationType && VALID_ALLOCATION_TYPES.includes(filters.allocationType)) {
@@ -924,6 +1503,7 @@ export const getAllocationLedger = async (filters, actorUser) => {
     const baseFrom = `
         FROM project_allocations pa
         INNER JOIN project_ideas pi ON pi.id = pa.project_id
+        LEFT JOIN courses c ON c.id = pa.course_id
         LEFT JOIN users fac ON fac.id = pa.faculty_id
         LEFT JOIN teams t ON t.id = pa.team_id
         LEFT JOIN users stu ON stu.id = pa.student_id
@@ -932,6 +1512,7 @@ export const getAllocationLedger = async (filters, actorUser) => {
     const [
         [summaryRows],
         [batchRows],
+        [courseRows],
         [countRows],
         [rows]
     ] = await Promise.all([
@@ -950,6 +1531,9 @@ export const getAllocationLedger = async (filters, actorUser) => {
             scopeParams
         ),
         db.execute(
+            `SELECT id, course_code AS courseCode, title FROM courses ORDER BY is_active DESC, title ASC`
+        ),
+        db.execute(
             `SELECT COUNT(*) AS totalCount ${baseFrom} ${whereSql}`,
             params
         ),
@@ -958,6 +1542,9 @@ export const getAllocationLedger = async (filters, actorUser) => {
                 pa.id,
                 pa.allocation_code AS allocationCode,
                 pa.project_id AS projectId,
+                pa.course_id AS courseId,
+                c.course_code AS courseCode,
+                c.title AS courseTitle,
                 pi.project_code AS projectCode,
                 pi.title AS projectTitle,
                 pa.target_type AS targetType,
@@ -993,6 +1580,7 @@ export const getAllocationLedger = async (filters, actorUser) => {
             reassigned: Number(s.reassigned || 0)
         },
         batches: batchRows.map((b) => b.batch),
+        courses: courseRows,
         allocations: rows,
         pagination: {
             page,
@@ -1012,6 +1600,9 @@ export const getAllocationById = async (allocationId, actorUser) => {
             pa.id,
             pa.allocation_code AS allocationCode,
             pa.project_id AS projectId,
+            pa.course_id AS courseId,
+            c.course_code AS courseCode,
+            c.title AS courseTitle,
             pi.project_code AS projectCode,
             pi.title AS projectTitle,
             pi.description AS projectDescription,
@@ -1042,6 +1633,7 @@ export const getAllocationById = async (allocationId, actorUser) => {
             pa.created_at AS createdAt
          FROM project_allocations pa
          INNER JOIN project_ideas pi ON pi.id = pa.project_id
+         LEFT JOIN courses c ON c.id = pa.course_id
          LEFT JOIN users fac ON fac.id = pa.faculty_id
          LEFT JOIN faculty_profiles fp ON fp.user_id = fac.id
          LEFT JOIN lookup_tags dom ON dom.id = pi.domain_id
@@ -1079,7 +1671,7 @@ export const getAllocationById = async (allocationId, actorUser) => {
                 )
               : Promise.resolve([[]]);
 
-    const [[memberRows], [milestones], [techRows]] = await Promise.all([
+    const [[memberRows], [milestones], [scoreRows], [techRows]] = await Promise.all([
         membersPromise,
         db.execute(
             `SELECT
@@ -1088,10 +1680,31 @@ export const getAllocationById = async (allocationId, actorUser) => {
                 title,
                 DATE_FORMAT(due_date, '%Y-%m-%d') AS dueDate,
                 DATE_FORMAT(completed_at, '%Y-%m-%d') AS completedAt,
-                status
+                status,
+                marks_obtained AS marksObtained,
+                max_marks AS maxMarks,
+                grade,
+                evaluation_remarks AS evaluationRemarks,
+                DATE_FORMAT(evaluated_at, '%Y-%m-%d %H:%i') AS evaluatedAt
              FROM allocation_milestones
              WHERE allocation_id = ?
              ORDER BY stage_order ASC`,
+            [allocationId]
+        ),
+        db.execute(
+            `SELECT
+                ams.milestone_id AS milestoneId,
+                ams.student_id AS studentId,
+                u.name AS studentName,
+                u.college_id AS collegeId,
+                ams.marks_obtained AS marksObtained,
+                ams.max_marks AS maxMarks,
+                ams.grade,
+                ams.remarks
+             FROM allocation_milestone_scores ams
+             INNER JOIN users u ON u.id = ams.student_id
+             WHERE ams.allocation_id = ?
+             ORDER BY u.name ASC`,
             [allocationId]
         ),
         db.execute(
@@ -1110,13 +1723,57 @@ export const getAllocationById = async (allocationId, actorUser) => {
         if (!isMember) {
             throw new AppError("Access denied to this allocation record.", 403);
         }
+    } else if (actorUser.role === "FACULTY") {
+        const canAccess = await canFacultyManageAllocation(db, actorUser, allocation);
+        if (!canAccess) {
+            throw new AppError("Access denied to this allocation record.", 403);
+        }
     }
+
+    const scoresByMilestone = new Map();
+    for (const row of scoreRows) {
+        if (!scoresByMilestone.has(row.milestoneId)) scoresByMilestone.set(row.milestoneId, []);
+        scoresByMilestone.get(row.milestoneId).push({
+            ...row,
+            marksObtained: row.marksObtained !== null ? Number(row.marksObtained) : null,
+            maxMarks: row.maxMarks !== null ? Number(row.maxMarks) : null
+        });
+    }
+
+    const enrichedMilestones = milestones.map((m) => ({
+        ...m,
+        marksObtained: m.marksObtained !== null ? Number(m.marksObtained) : null,
+        maxMarks: m.maxMarks !== null ? Number(m.maxMarks) : null,
+        memberScores: scoresByMilestone.get(m.id) || []
+    }));
+
+    let evaluationConfig = { evaluationMode: "MARKS", defaultMaxMarks: 100 };
+    if (actorUser.role === "FACULTY") {
+        evaluationConfig = await getFacultyEvaluationSettings(actorUser.id);
+    } else if (allocation.facultyId) {
+        evaluationConfig = await getFacultyEvaluationSettings(allocation.facultyId);
+    } else if (members[0]?.id) {
+        const rules = await resolveEffectiveClassRules({ studentUserId: members[0].id });
+        evaluationConfig = {
+            evaluationMode: rules.evaluationMode,
+            defaultMaxMarks: rules.defaultMaxMarks
+        };
+    }
+
+    const canManage =
+        actorUser.role === "ADMIN"
+            ? true
+            : actorUser.role === "FACULTY"
+              ? await canFacultyManageAllocation(db, actorUser, allocation)
+              : false;
 
     return {
         ...allocation,
+        canManage,
+        evaluationConfig,
         techStack: techRows.map((r) => r.techName),
         members,
-        milestones
+        milestones: enrichedMilestones
     };
 };
 
@@ -1129,6 +1786,7 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
     const [rows] = await db.query(
         `SELECT
             pa.allocation_code AS allocationCode,
+            c.course_code AS courseCode,
             COALESCE(t.team_name, stu.name) AS targetName,
             COALESCE(t.team_code, stu.college_id) AS targetCode,
             pa.target_type AS targetType,
@@ -1143,6 +1801,7 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
             pa.progress_percent AS progressPercent
          FROM project_allocations pa
          INNER JOIN project_ideas pi ON pi.id = pa.project_id
+         LEFT JOIN courses c ON c.id = pa.course_id
          LEFT JOIN users fac ON fac.id = pa.faculty_id
          LEFT JOIN teams t ON t.id = pa.team_id
          LEFT JOIN users stu ON stu.id = pa.student_id
@@ -1157,6 +1816,7 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
 
     sheet.columns = [
         { header: "Allocation ID", key: "allocationCode", width: 16 },
+        { header: "Course", key: "courseCode", width: 16 },
         { header: "Student / Team", key: "targetName", width: 26 },
         { header: "College ID / Team Code", key: "targetCode", width: 22 },
         { header: "Target Type", key: "targetType", width: 14 },
@@ -1175,6 +1835,7 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
     rows.forEach((row) =>
         sheet.addRow({
             ...row,
+            courseCode: row.courseCode || "General",
             facultyName: row.facultyName || "No faculty assigned"
         })
     );
@@ -1183,13 +1844,24 @@ export const buildAllocationsExcelWorkbook = async (filters, actorUser) => {
 };
 
 /**
- * Retrieves the currently authenticated student's active project allocation & milestones.
+ * Retrieves the currently authenticated student's active project allocation & milestones (scoped optionally by courseId).
  */
-export const getStudentActiveProject = async (studentUserId) => {
+export const getStudentActiveProject = async (studentUserId, requestedCourseId = null) => {
+    const courses = await getCoursesForUser({ actorUser: { id: studentUserId, role: "STUDENT" } });
+    const parsedCourseId =
+        requestedCourseId !== null && requestedCourseId !== undefined && String(requestedCourseId).trim() !== ""
+            ? Number(requestedCourseId)
+            : null;
+    const matchedCourse = parsedCourseId ? courses.find((c) => c.id === parsedCourseId) || null : courses[0] || null;
+    const activeCourseId = matchedCourse ? matchedCourse.id : null;
+
+    const courseFilterSql = activeCourseId ? "AND COALESCE(pa.course_id, 0) = ?" : "";
+
     const [rows] = await db.execute(
         `SELECT pa.id
          FROM project_allocations pa
          WHERE pa.status IN ('PENDING_APPROVAL', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED')
+           ${courseFilterSql}
            AND (
                (pa.target_type = 'STUDENT' AND pa.student_id = ?)
                OR (pa.target_type = 'TEAM' AND pa.team_id IN (
@@ -1204,18 +1876,213 @@ export const getStudentActiveProject = async (studentUserId) => {
                   END,
                   pa.created_at DESC
          LIMIT 1`,
-        [studentUserId, studentUserId]
+        activeCourseId ? [activeCourseId, studentUserId, studentUserId] : [studentUserId, studentUserId]
     );
 
-    if (rows.length === 0) {
-        return null;
+    const allocation =
+        rows.length > 0
+            ? await getAllocationById(rows[0].id, { id: studentUserId, role: "STUDENT" })
+            : null;
+
+    return {
+        allocation,
+        courses,
+        activeCourseId
+    };
+};
+
+const applySingleMilestoneUpdate = async (
+    connection,
+    {
+        allocation,
+        allocationId,
+        milestoneRows,
+        teamMemberIds,
+        stageInput,
+        actorUser
+    }
+) => {
+    const stageNum = Number(stageInput.stageOrder);
+    if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > MILESTONE_STAGES.length) {
+        throw new AppError(
+            `Milestone stage must be an integer between 1 and ${MILESTONE_STAGES.length}.`,
+            400
+        );
+    }
+    if (stageInput.status && !VALID_MILESTONE_STATUSES.includes(stageInput.status)) {
+        throw new AppError("Invalid milestone status.", 400);
     }
 
-    return getAllocationById(rows[0].id, { id: studentUserId, role: "STUDENT" });
+    const targetMilestone = milestoneRows.find((m) => m.stage_order === stageNum);
+    if (!targetMilestone) {
+        throw new AppError(`Milestone stage ${stageNum} not found.`, 404);
+    }
+
+    const nextStatus = stageInput.status || targetMilestone.status;
+    const nextDueDate =
+        stageInput.dueDate !== undefined
+            ? toSqlDate(stageInput.dueDate)
+            : toSqlDate(targetMilestone.due_date);
+    let nextCompletedAt = toSqlDate(targetMilestone.completed_at);
+
+    if (nextStatus === "COMPLETED") {
+        nextCompletedAt =
+            toSqlDate(stageInput.completedAt) || nextCompletedAt || toSqlDate(new Date());
+    } else {
+        nextCompletedAt = null;
+    }
+
+    const hasEvalUpdate =
+        stageInput.marksObtained !== undefined ||
+        stageInput.maxMarks !== undefined ||
+        stageInput.grade !== undefined ||
+        stageInput.evaluationRemarks !== undefined;
+
+    const evalFields = hasEvalUpdate
+        ? normalizeEvaluationFields({
+              marksObtained:
+                  stageInput.marksObtained !== undefined
+                      ? stageInput.marksObtained
+                      : targetMilestone.marks_obtained,
+              maxMarks:
+                  stageInput.maxMarks !== undefined
+                      ? stageInput.maxMarks
+                      : targetMilestone.max_marks,
+              grade: stageInput.grade !== undefined ? stageInput.grade : targetMilestone.grade,
+              evaluationRemarks:
+                  stageInput.evaluationRemarks !== undefined
+                      ? stageInput.evaluationRemarks
+                      : targetMilestone.evaluation_remarks
+          })
+        : {
+              marksObtained: targetMilestone.marks_obtained,
+              maxMarks: targetMilestone.max_marks,
+              grade: targetMilestone.grade,
+              evaluationRemarks: targetMilestone.evaluation_remarks
+          };
+
+    const hasScoredValue =
+        evalFields.marksObtained !== null ||
+        evalFields.grade !== null ||
+        evalFields.evaluationRemarks !== null;
+
+    await connection.execute(
+        `UPDATE allocation_milestones
+         SET status = ?,
+             due_date = ?,
+             completed_at = ?,
+             marks_obtained = ?,
+             max_marks = ?,
+             grade = ?,
+             evaluation_remarks = ?,
+             evaluated_by = ?,
+             evaluated_at = ?
+         WHERE id = ?`,
+        [
+            nextStatus,
+            nextDueDate,
+            nextCompletedAt,
+            evalFields.marksObtained,
+            evalFields.maxMarks,
+            evalFields.grade,
+            evalFields.evaluationRemarks,
+            hasEvalUpdate && hasScoredValue ? actorUser.id : targetMilestone.evaluated_by,
+            hasEvalUpdate && hasScoredValue ? new Date() : targetMilestone.evaluated_at,
+            targetMilestone.id
+        ]
+    );
+
+    if (Array.isArray(stageInput.memberScores) && stageInput.memberScores.length > 0) {
+        const validMemberSet = new Set(teamMemberIds.map(Number));
+        for (const entry of stageInput.memberScores) {
+            const sid = Number(entry.studentId);
+            if (!validMemberSet.has(sid)) continue;
+            const memberEval = normalizeEvaluationFields({
+                marksObtained: entry.marksObtained,
+                maxMarks: entry.maxMarks ?? evalFields.maxMarks,
+                grade: entry.grade,
+                evaluationRemarks: entry.remarks,
+                fallbackMaxMarks: evalFields.maxMarks
+            });
+            await connection.execute(
+                `INSERT INTO allocation_milestone_scores
+                    (milestone_id, allocation_id, student_id, marks_obtained, max_marks, grade, remarks, updated_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    marks_obtained = VALUES(marks_obtained),
+                    max_marks = VALUES(max_marks),
+                    grade = VALUES(grade),
+                    remarks = VALUES(remarks),
+                    updated_by = VALUES(updated_by)`,
+                [
+                    targetMilestone.id,
+                    allocationId,
+                    sid,
+                    memberEval.marksObtained,
+                    memberEval.maxMarks,
+                    memberEval.grade,
+                    memberEval.evaluationRemarks ? memberEval.evaluationRemarks.slice(0, 300) : null,
+                    actorUser.id
+                ]
+            );
+        }
+    } else if (stageInput.applyToMembers && teamMemberIds.length > 0 && hasEvalUpdate) {
+        for (const sid of teamMemberIds) {
+            await connection.execute(
+                `INSERT INTO allocation_milestone_scores
+                    (milestone_id, allocation_id, student_id, marks_obtained, max_marks, grade, remarks, updated_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    marks_obtained = VALUES(marks_obtained),
+                    max_marks = VALUES(max_marks),
+                    grade = VALUES(grade),
+                    remarks = VALUES(remarks),
+                    updated_by = VALUES(updated_by)`,
+                [
+                    targetMilestone.id,
+                    allocationId,
+                    sid,
+                    evalFields.marksObtained,
+                    evalFields.maxMarks,
+                    evalFields.grade,
+                    evalFields.evaluationRemarks ? evalFields.evaluationRemarks.slice(0, 300) : null,
+                    actorUser.id
+                ]
+            );
+        }
+    }
+
+    if (nextStatus === "COMPLETED" && stageNum < milestoneRows.length) {
+        const nextStage = milestoneRows.find((m) => m.stage_order === stageNum + 1);
+        if (nextStage && nextStage.status === "UPCOMING") {
+            await connection.execute(
+                `UPDATE allocation_milestones SET status = 'CURRENT' WHERE id = ?`,
+                [nextStage.id]
+            );
+            nextStage.status = "CURRENT";
+        }
+    }
+
+    targetMilestone.status = nextStatus;
+    return targetMilestone;
+};
+
+const getAllocationRecipientStudentIds = async (connection, allocation) => {
+    const recipientIds = [];
+    if (allocation.target_type === "TEAM" && allocation.team_id) {
+        const [members] = await connection.execute(
+            `SELECT student_id FROM team_members WHERE team_id = ?`,
+            [allocation.team_id]
+        );
+        recipientIds.push(...members.map((m) => m.student_id));
+    } else if (allocation.student_id) {
+        recipientIds.push(allocation.student_id);
+    }
+    return recipientIds;
 };
 
 /**
- * Updates a milestone stage (1..7), auto-recalculates allocation progress & status, and notifies students.
+ * Updates a milestone stage (1..7) including optional marks/grade/team scores, and recalculates progress.
  */
 export const updateMilestoneStage = async ({
     allocationId,
@@ -1223,17 +2090,115 @@ export const updateMilestoneStage = async ({
     status,
     dueDate,
     completedAt,
+    marksObtained,
+    maxMarks,
+    grade,
+    evaluationRemarks,
+    memberScores,
+    applyToMembers = false,
     actorUser
 }) => {
-    const stageNum = Number(stageOrder);
-    if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > MILESTONE_STAGES.length) {
-        throw new AppError(
-            `Milestone stage must be an integer between 1 and ${MILESTONE_STAGES.length}.`,
-            400
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const [allocRows] = await connection.execute(
+            `SELECT pa.*, pi.title AS project_title
+             FROM project_allocations pa
+             INNER JOIN project_ideas pi ON pi.id = pa.project_id
+             WHERE pa.id = ?
+             LIMIT 1 FOR UPDATE`,
+            [allocationId]
         );
+        if (allocRows.length === 0) {
+            throw new AppError("Allocation record not found.", 404);
+        }
+
+        const allocation = allocRows[0];
+        const allowed = await canFacultyManageAllocation(connection, actorUser, allocation);
+        if (actorUser.role === "FACULTY" && !allowed) {
+            throw new AppError(
+                "Only the assigned faculty supervisor or section coordinator can update milestones.",
+                403
+            );
+        }
+        if (allocation.status === "CHANGED" || allocation.status === "PENDING_APPROVAL") {
+            throw new AppError(
+                `Milestones cannot be modified while allocation status is ${allocation.status}.`,
+                400
+            );
+        }
+
+        const [milestoneRows] = await connection.execute(
+            `SELECT id, stage_order, title, due_date, completed_at, status,
+                    marks_obtained, max_marks, grade, evaluation_remarks, evaluated_by, evaluated_at
+             FROM allocation_milestones
+             WHERE allocation_id = ?
+             ORDER BY stage_order ASC
+             FOR UPDATE`,
+            [allocationId]
+        );
+        const recipientIds = await getAllocationRecipientStudentIds(connection, allocation);
+
+        const targetMilestone = await applySingleMilestoneUpdate(connection, {
+            allocation,
+            allocationId,
+            milestoneRows,
+            teamMemberIds: recipientIds,
+            stageInput: {
+                stageOrder,
+                status,
+                dueDate,
+                completedAt,
+                marksObtained,
+                maxMarks,
+                grade,
+                evaluationRemarks,
+                memberScores,
+                applyToMembers
+            },
+            actorUser
+        });
+
+        const { progressPercent, nextStatus: nextAllocationStatus } = computeAllocationProgress(
+            milestoneRows,
+            allocation.status
+        );
+
+        await connection.execute(
+            `UPDATE project_allocations
+             SET progress_percent = ?, status = ?
+             WHERE id = ?`,
+            [progressPercent, nextAllocationStatus, allocationId]
+        );
+
+        await insertNotifications(
+            connection,
+            recipientIds,
+            "Milestone Updated",
+            `Stage ${targetMilestone.stage_order} ("${targetMilestone.title}") for "${allocation.project_title}" is now ${targetMilestone.status}.`
+        );
+
+        await connection.commit();
+        return getAllocationById(allocationId, actorUser);
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
     }
-    if (status && !VALID_MILESTONE_STATUSES.includes(status)) {
-        throw new AppError("Invalid milestone status.", 400);
+};
+
+/**
+ * Bulk-updates multiple milestone stages and full-team marks/grades inside a single ACID transaction.
+ */
+export const bulkUpdateAllocationMilestones = async ({
+    allocationId,
+    stages = [],
+    actorUser
+}) => {
+    if (!Array.isArray(stages) || stages.length === 0) {
+        throw new AppError("Provide at least one milestone stage to update.", 400);
     }
 
     const connection = await db.getConnection();
@@ -1253,8 +2218,12 @@ export const updateMilestoneStage = async ({
         }
 
         const allocation = allocRows[0];
-        if (actorUser.role === "FACULTY" && Number(allocation.faculty_id) !== Number(actorUser.id)) {
-            throw new AppError("Only the assigned faculty supervisor can update milestones.", 403);
+        const allowed = await canFacultyManageAllocation(connection, actorUser, allocation);
+        if (actorUser.role === "FACULTY" && !allowed) {
+            throw new AppError(
+                "Only the assigned faculty supervisor or section coordinator can update milestones.",
+                403
+            );
         }
         if (allocation.status === "CHANGED" || allocation.status === "PENDING_APPROVAL") {
             throw new AppError(
@@ -1264,48 +2233,26 @@ export const updateMilestoneStage = async ({
         }
 
         const [milestoneRows] = await connection.execute(
-            `SELECT id, stage_order, title, due_date, completed_at, status
+            `SELECT id, stage_order, title, due_date, completed_at, status,
+                    marks_obtained, max_marks, grade, evaluation_remarks, evaluated_by, evaluated_at
              FROM allocation_milestones
              WHERE allocation_id = ?
              ORDER BY stage_order ASC
              FOR UPDATE`,
             [allocationId]
         );
-        const targetMilestone = milestoneRows.find((m) => m.stage_order === stageNum);
-        if (!targetMilestone) {
-            throw new AppError(`Milestone stage ${stageNum} not found.`, 404);
+        const recipientIds = await getAllocationRecipientStudentIds(connection, allocation);
+
+        for (const stageInput of stages) {
+            await applySingleMilestoneUpdate(connection, {
+                allocation,
+                allocationId,
+                milestoneRows,
+                teamMemberIds: recipientIds,
+                stageInput,
+                actorUser
+            });
         }
-
-        const nextStatus = status || targetMilestone.status;
-        const nextDueDate = dueDate !== undefined ? toSqlDate(dueDate) : toSqlDate(targetMilestone.due_date);
-        let nextCompletedAt = toSqlDate(targetMilestone.completed_at);
-
-        if (nextStatus === "COMPLETED") {
-            nextCompletedAt = toSqlDate(completedAt) || nextCompletedAt || toSqlDate(new Date());
-        } else {
-            nextCompletedAt = null;
-        }
-
-        await connection.execute(
-            `UPDATE allocation_milestones
-             SET status = ?, due_date = ?, completed_at = ?
-             WHERE id = ?`,
-            [nextStatus, nextDueDate, nextCompletedAt, targetMilestone.id]
-        );
-
-        // Auto-promote the next UPCOMING stage to CURRENT when completing a stage
-        if (nextStatus === "COMPLETED" && stageNum < milestoneRows.length) {
-            const nextStage = milestoneRows.find((m) => m.stage_order === stageNum + 1);
-            if (nextStage && nextStage.status === "UPCOMING") {
-                await connection.execute(
-                    `UPDATE allocation_milestones SET status = 'CURRENT' WHERE id = ?`,
-                    [nextStage.id]
-                );
-                nextStage.status = "CURRENT";
-            }
-        }
-
-        targetMilestone.status = nextStatus;
 
         const { progressPercent, nextStatus: nextAllocationStatus } = computeAllocationProgress(
             milestoneRows,
@@ -1319,22 +2266,11 @@ export const updateMilestoneStage = async ({
             [progressPercent, nextAllocationStatus, allocationId]
         );
 
-        const recipientIds = [];
-        if (allocation.target_type === "TEAM" && allocation.team_id) {
-            const [members] = await connection.execute(
-                `SELECT student_id FROM team_members WHERE team_id = ?`,
-                [allocation.team_id]
-            );
-            recipientIds.push(...members.map((m) => m.student_id));
-        } else if (allocation.student_id) {
-            recipientIds.push(allocation.student_id);
-        }
-
         await insertNotifications(
             connection,
             recipientIds,
-            "Milestone Updated",
-            `Stage ${stageNum} ("${targetMilestone.title}") for "${allocation.project_title}" is now ${nextStatus}.`
+            "Milestones & Evaluation Updated",
+            `Milestone progress (${progressPercent}%) and evaluation marks/grades were updated for "${allocation.project_title}".`
         );
 
         await connection.commit();
@@ -1351,14 +2287,17 @@ export const updateMilestoneStage = async ({
  * Assigns or updates the faculty mentor for an existing allocation and syncs team/student profiles.
  */
 export const updateAllocationFaculty = async ({ allocationId, facultyId, actorUser }) => {
-    if (actorUser?.role !== "ADMIN") {
-        throw new AppError("Only administrators can assign or change faculty mentors.", 403);
+    const isAdmin = actorUser?.role === "ADMIN";
+    const isFaculty = actorUser?.role === "FACULTY";
+    if (!isAdmin && !isFaculty) {
+        throw new AppError("Only administrators or faculty can assign faculty mentors.", 403);
     }
 
-    const normalizedFacultyId =
-        facultyId === null || facultyId === undefined || String(facultyId).trim() === ""
-            ? null
-            : Number(facultyId);
+    const normalizedFacultyId = isFaculty
+        ? Number(actorUser.id)
+        : facultyId === null || facultyId === undefined || String(facultyId).trim() === ""
+          ? null
+          : Number(facultyId);
 
     if (
         normalizedFacultyId !== null &&
@@ -1384,6 +2323,12 @@ export const updateAllocationFaculty = async ({ allocationId, facultyId, actorUs
         }
 
         const allocation = allocRows[0];
+        if (isFaculty && allocation.faculty_id !== null) {
+            throw new AppError(
+                "This allocation already has a faculty mentor. Only an administrator can reassign it.",
+                403
+            );
+        }
         if (allocation.status === "CHANGED") {
             throw new AppError("Cannot modify the faculty mentor on a reassigned allocation.", 400);
         }

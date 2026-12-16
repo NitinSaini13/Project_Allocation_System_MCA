@@ -9,20 +9,18 @@ import { useAuth } from "../../context/AuthContext";
 import { getMyProfile, updateMyProfile } from "../../services/directoryService";
 import formatStatusLabel from "../../utils/formatLabel";
 
-function ReadOnlyTag() {
-    return (
-        <span className="ml-2 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            READ ONLY
-        </span>
-    );
-}
+const buildFormState = (p) => ({
+    name: p?.name || "",
+    mobile: p?.mobile || "",
+    roomNo: p?.roomNo || "",
+});
 
 export default function FacultyProfile() {
     const { updateUser } = useAuth();
     const [profile, setProfile] = useState(null);
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({ name: "", mobile: "" });
+    const [form, setForm] = useState(() => buildFormState(null));
     const [showPhotoModal, setShowPhotoModal] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -33,7 +31,7 @@ export default function FacultyProfile() {
             const data = await getMyProfile();
             const p = data.profile;
             setProfile(p);
-            setForm({ name: p.name || "", mobile: p.mobile || "" });
+            setForm(buildFormState(p));
             updateUser({ name: p.name, avatarUrl: p.avatarUrl || null });
             setError("");
         } catch (err) {
@@ -52,7 +50,7 @@ export default function FacultyProfile() {
                 if (cancelled) return;
                 const p = data.profile;
                 setProfile(p);
-                setForm({ name: p.name || "", mobile: p.mobile || "" });
+                setForm(buildFormState(p));
                 updateUser({ name: p.name, avatarUrl: p.avatarUrl || null });
                 setError("");
             } catch (err) {
@@ -86,11 +84,12 @@ export default function FacultyProfile() {
             await updateMyProfile({
                 name: form.name,
                 mobile: form.mobile,
+                roomNo: form.roomNo,
                 alternateEmail: profile?.alternateEmail || "",
             });
             setEditing(false);
             await handleProfileActionComplete(
-                "Contact details updated successfully."
+                "Contact & office details updated successfully."
             );
         } catch (err) {
             setError(
@@ -163,21 +162,9 @@ export default function FacultyProfile() {
                     />
 
                     <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#1E3A8A]">
-                            MCA FACULTY PROFILE
-                        </p>
-                        <h1 className="mt-0.5 text-2xl font-bold text-slate-900">
+                        <h1 className="text-2xl font-bold text-slate-900">
                             {profile.name}
                         </h1>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                            {[
-                                profile.collegeId,
-                                profile.designation,
-                                profile.department || "MCA Department",
-                            ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                        </p>
 
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                             <span
@@ -218,10 +205,7 @@ export default function FacultyProfile() {
                         onClick={() => {
                             setEditing((prev) => {
                                 if (!prev) {
-                                    setForm({
-                                        name: profile.name || "",
-                                        mobile: profile.mobile || "",
-                                    });
+                                    setForm(buildFormState(profile));
                                 }
                                 return !prev;
                             });
@@ -238,7 +222,7 @@ export default function FacultyProfile() {
                     {editing ? (
                         <form onSubmit={handleSaveContact} className="space-y-4 py-4">
                             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                                <div>
+                                <div className="sm:col-span-2">
                                     <label
                                         htmlFor="fp-name"
                                         className="mb-1 block text-xs font-semibold text-slate-700"
@@ -249,6 +233,7 @@ export default function FacultyProfile() {
                                         id="fp-name"
                                         type="text"
                                         required
+                                        maxLength={150}
                                         value={form.name}
                                         onChange={(e) =>
                                             setForm((prev) => ({
@@ -270,6 +255,7 @@ export default function FacultyProfile() {
                                     <input
                                         id="fp-mobile"
                                         type="text"
+                                        maxLength={20}
                                         value={form.mobile}
                                         onChange={(e) =>
                                             setForm((prev) => ({
@@ -281,6 +267,69 @@ export default function FacultyProfile() {
                                         className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-800 outline-none focus:border-[#1E3A8A]"
                                     />
                                 </div>
+
+                                <div>
+                                    <label
+                                        htmlFor="fp-office"
+                                        className="mb-1 block text-xs font-semibold text-slate-700"
+                                    >
+                                        Office
+                                    </label>
+                                    <input
+                                        id="fp-office"
+                                        type="text"
+                                        maxLength={32}
+                                        value={form.roomNo}
+                                        onChange={(e) =>
+                                            setForm((prev) => ({
+                                                ...prev,
+                                                roomNo: e.target.value,
+                                            }))
+                                        }
+                                        placeholder="Room B-210"
+                                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-800 outline-none focus:border-[#1E3A8A]"
+                                    />
+                                </div>
+
+                                {[
+                                    {
+                                        id: "fp-email",
+                                        label: "College Email",
+                                        value: profile.email || "",
+                                    },
+                                    {
+                                        id: "fp-faculty-id",
+                                        label: "Faculty ID",
+                                        value: profile.collegeId || "",
+                                    },
+                                    {
+                                        id: "fp-designation",
+                                        label: "Designation",
+                                        value: profile.designation || "",
+                                    },
+                                    {
+                                        id: "fp-department",
+                                        label: "Department",
+                                        value: profile.department || "MCA Department",
+                                    },
+                                ].map((field) => (
+                                    <div key={field.id}>
+                                        <label
+                                            htmlFor={field.id}
+                                            className="mb-1 block text-xs font-semibold text-slate-700"
+                                        >
+                                            {field.label}
+                                        </label>
+                                        <input
+                                            id={field.id}
+                                            type="text"
+                                            value={field.value}
+                                            disabled
+                                            readOnly
+                                            className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-500 outline-none"
+                                        />
+                                    </div>
+                                ))}
                             </div>
 
                             <div className="flex justify-end gap-2 pt-1">
@@ -303,14 +352,7 @@ export default function FacultyProfile() {
                         </form>
                     ) : (
                         <div className="divide-y divide-slate-100">
-                            <ProfileInfoRow
-                                label={
-                                    <span className="inline-flex items-center">
-                                        College Email
-                                        <ReadOnlyTag />
-                                    </span>
-                                }
-                            >
+                            <ProfileInfoRow label="College Email">
                                 {profile.email}
                             </ProfileInfoRow>
 
@@ -326,15 +368,28 @@ export default function FacultyProfile() {
                                 </span>
                             </ProfileInfoRow>
 
-                            <ProfileInfoRow
-                                label={
-                                    <span className="inline-flex items-center">
-                                        Office
-                                        <ReadOnlyTag />
-                                    </span>
-                                }
-                            >
-                                {profile.roomNo || "Not updated"}
+                            <ProfileInfoRow label="Office">
+                                <span
+                                    className={
+                                        profile.roomNo
+                                            ? "font-semibold text-slate-900"
+                                            : "font-medium text-slate-400"
+                                    }
+                                >
+                                    {profile.roomNo || "Not updated"}
+                                </span>
+                            </ProfileInfoRow>
+
+                            <ProfileInfoRow label="Faculty ID">
+                                {profile.collegeId || "—"}
+                            </ProfileInfoRow>
+
+                            <ProfileInfoRow label="Designation">
+                                {profile.designation || "—"}
+                            </ProfileInfoRow>
+
+                            <ProfileInfoRow label="Department">
+                                {profile.department || "MCA Department"}
                             </ProfileInfoRow>
                         </div>
                     )}

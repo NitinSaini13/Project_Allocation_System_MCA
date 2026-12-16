@@ -22,6 +22,7 @@ import adminRoutes from "./routes/adminRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
 import studentTeamRoutes from "./routes/studentTeamRoutes.js";
 import studentIdeaRoutes from "./routes/studentIdeaRoutes.js";
+import sectionRoutes from "./routes/sectionRoutes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -83,6 +84,9 @@ app.use("/api/analytics", analyticsRoutes);
 // Student Self-Service Teams & Independent Project Ideas
 app.use("/api/student-teams", studentTeamRoutes);
 app.use("/api/student-ideas", studentIdeaRoutes);
+
+// Class Section Assignments, Rules & Team Coordination
+app.use("/api/sections", sectionRoutes);
 
 // Test route
 app.get("/", (req, res) => {

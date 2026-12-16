@@ -18,7 +18,8 @@ export const importDirectory = async (role, file) => {
     })).data;
 };
 
-export const getMyProfile = async () => (await api.get("/users/profile/me")).data;
+export const getMyProfile = async (courseId = null) =>
+    (await api.get("/users/profile/me", { params: courseId ? { courseId } : {} })).data;
 export const updateMyProfile = async (payload) => (await api.put("/users/profile/me", payload)).data;
 export const uploadMyAvatar = async (file) => {
     const data = new FormData();

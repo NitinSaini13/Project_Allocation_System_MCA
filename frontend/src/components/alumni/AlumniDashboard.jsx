@@ -4,7 +4,6 @@ import {
     ArrowRight,
     CheckCircle2,
     Lightbulb,
-    Mail,
     MousePointerClick,
     RefreshCw,
     Send,
@@ -132,19 +131,11 @@ function AlumniDashboard() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => navigate("/admin/alumni/directory")}
+                        onClick={() => navigate("/admin/alumni")}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[#23418F] px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
                     >
-                        Manage Directory
+                        Alumni Management & Invitations
                         <ArrowRight size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => navigate("/admin/invitations")}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A4FD8] px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
-                    >
-                        <Mail size={14} />
-                        Email Invitations
                     </button>
                 </div>
             </div>
@@ -193,31 +184,15 @@ function AlumniDashboard() {
                     </h2>
                     <button
                         type="button"
-                        onClick={() => navigate("/admin/alumni/directory")}
+                        onClick={() => navigate("/admin/alumni")}
                         className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-[#0A4FD8] hover:bg-[#EDF3FF]/40"
                     >
                         <div>
                             <p className="text-sm font-semibold text-slate-900">
-                                Manage Alumni Directory
+                                Manage Alumni & Invitations
                             </p>
                             <p className="mt-0.5 text-xs text-slate-500">
-                                Add alumni contacts, upload CSV/Excel lists, and filter by batch year.
-                            </p>
-                        </div>
-                        <ArrowRight size={16} className="text-[#23418F]" />
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => navigate("/admin/invitations")}
-                        className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-[#0A4FD8] hover:bg-[#EDF3FF]/40"
-                    >
-                        <div>
-                            <p className="text-sm font-semibold text-slate-900">
-                                Send Email Invitations
-                            </p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                                Preview templates and send project submission links to alumni.
+                                Add or import alumni, preview templates, and send project submission links.
                             </p>
                         </div>
                         <ArrowRight size={16} className="text-[#23418F]" />
@@ -230,10 +205,10 @@ function AlumniDashboard() {
                     >
                         <div>
                             <p className="text-sm font-semibold text-slate-900">
-                                Review Submitted Project Ideas
+                                View Submitted Project Ideas
                             </p>
                             <p className="mt-0.5 text-xs text-slate-500">
-                                Approve or reject project ideas submitted by alumni.
+                                Browse project ideas contributed by alumni in the directory.
                             </p>
                         </div>
                         <ArrowRight size={16} className="text-[#23418F]" />

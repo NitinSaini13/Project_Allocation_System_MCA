@@ -8,6 +8,7 @@ import {
     searchCandidateStudents,
     sendTeamInvitation
 } from "../services/studentTeamService.js";
+import { recordActivityLog } from "../services/auditLogService.js";
 
 const handleTeamError = (res, error, fallback) => {
     if (error instanceof TeamServiceError) {
@@ -25,7 +26,7 @@ const handleTeamError = (res, error, fallback) => {
 
 export const fetchMyTeamState = async (req, res) => {
     try {
-        const state = await getStudentTeamState(req.user.id);
+        const state = await getStudentTeamState(req.user.id, req.query.courseId || null);
         return res.status(200).json({
             success: true,
             ...state
@@ -39,7 +40,8 @@ export const findCandidateStudents = async (req, res) => {
     try {
         const students = await searchCandidateStudents({
             studentUserId: req.user.id,
-            query: req.query.q || ""
+            query: req.query.q || "",
+            courseId: req.query.courseId || null
         });
         return res.status(200).json({
             success: true,
@@ -52,11 +54,21 @@ export const findCandidateStudents = async (req, res) => {
 
 export const createMyTeam = async (req, res) => {
     try {
-        const { teamName, teamCode } = req.body || {};
+        const { teamName, teamCode, courseId } = req.body || {};
         const state = await createStudentTeam({
             studentUserId: req.user.id,
             teamName,
-            teamCode
+            teamCode,
+            courseId: courseId ?? null
+        });
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_CREATED",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: state.team?.id,
+            entityLabel: `${state.team?.teamCode || ""} — ${state.team?.teamName || teamName}`,
+            description: `${req.user?.name || "Student"} created team "${state.team?.teamName || teamName}" (${state.team?.teamCode || ""}).`
         });
         return res.status(201).json({
             success: true,
@@ -70,11 +82,22 @@ export const createMyTeam = async (req, res) => {
 
 export const inviteStudentToTeam = async (req, res) => {
     try {
-        const { identifier, expiryHours } = req.body || {};
+        const { identifier, expiryHours, teamId, courseId } = req.body || {};
         const result = await sendTeamInvitation({
             leaderUserId: req.user.id,
+            teamId: teamId ?? null,
+            courseId: courseId ?? null,
             identifier,
             expiryHours
+        });
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_INVITATION_SENT",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: result.state?.team?.id || teamId,
+            entityLabel: result.state?.team?.teamName || identifier,
+            description: `${req.user?.name || "Team Leader"} invited ${result.invitedName} (${result.invitedEmail}) to team "${result.state?.team?.teamName || ""}".`
         });
         const baseMessage = result.emailDelivered
             ? `Invitation emailed and notified to ${result.invitedName} (${result.invitedEmail}).`
@@ -106,6 +129,15 @@ export const respondMyTeamInvitation = async (req, res) => {
             invitationId,
             action
         });
+        await recordActivityLog({
+            actor: req.user,
+            action: result.action === "ACCEPTED" ? "TEAM_INVITATION_ACCEPTED" : "TEAM_INVITATION_REJECTED",
+            module: "TEAMS",
+            entityType: "TEAM_INVITATION",
+            entityId: invitationId,
+            entityLabel: result.state?.team?.teamName || `Invitation #${invitationId}`,
+            description: `${req.user?.name || "Student"} ${result.action === "ACCEPTED" ? "accepted" : "declined"} team invitation #${invitationId}.`
+        });
         return res.status(200).json({
             success: true,
             message:
@@ -132,6 +164,15 @@ export const cancelSentTeamInvitation = async (req, res) => {
             leaderUserId: req.user.id,
             invitationId
         });
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_INVITATION_CANCELLED",
+            module: "TEAMS",
+            entityType: "TEAM_INVITATION",
+            entityId: invitationId,
+            entityLabel: state?.team?.teamName || `Invitation #${invitationId}`,
+            description: `${req.user?.name || "Team Leader"} cancelled team invitation #${invitationId}.`
+        });
         return res.status(200).json({
             success: true,
             message: "Pending invitation cancelled.",
@@ -146,7 +187,18 @@ export const removeMemberFromMyTeam = async (req, res) => {
     try {
         const state = await removeStudentTeamMember({
             leaderUserId: req.user.id,
+            teamId: req.query.teamId ?? req.body?.teamId ?? null,
+            courseId: req.query.courseId ?? req.body?.courseId ?? null,
             memberStudentId: req.params.studentId
+        });
+        await recordActivityLog({
+            actor: req.user,
+            action: "TEAM_MEMBER_REMOVED",
+            module: "TEAMS",
+            entityType: "TEAM",
+            entityId: state?.team?.id || teamId,
+            entityLabel: state?.team?.teamName || `Student #${req.params.studentId}`,
+            description: `${req.user?.name || "Team Leader"} removed student #${req.params.studentId} from team "${state?.team?.teamName || ""}".`
         });
         return res.status(200).json({
             success: true,

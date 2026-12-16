@@ -25,6 +25,7 @@ function ProjectCard({
     onView,
     selectionBlockReason = "",
     selectionBlockLabel = "",
+    detailQuery = "",
 }) {
     const navigate = useNavigate();
     const isMultiTeam = Boolean(
@@ -33,18 +34,22 @@ function ProjectCard({
     const isOpen =
         project.availability_status === "AVAILABLE" ||
         (isMultiTeam && project.availability_status === "SELECTED");
-    const selectable = isOpen && !selectionBlockReason;
+    const courseBlocked = project.course_selectable === false;
+    const effectiveBlockReason =
+        project.course_block_reason || selectionBlockReason;
+    const selectable = isOpen && !courseBlocked && !selectionBlockReason;
     const buttonLabel = !isOpen
-        ? "Unavailable"
-        : selectionBlockReason
-            ? selectionBlockLabel || "Restricted"
-            : "Select";
+        ? project.course_block_label || "Unavailable"
+        : courseBlocked
+            ? project.course_block_label || "Unavailable"
+            : selectionBlockReason
+                ? selectionBlockLabel || "Restricted"
+                : "Select";
     const statusInfo =
         AVAILABILITY_BADGE_MAP[project.availability_status] ||
         AVAILABILITY_BADGE_MAP.AVAILABLE;
 
     const metaTags = [
-        project.contributor_type === "STUDENT" ? "Student Idea" : null,
         project.sdg_code || project.sdg_name,
         project.category_name,
         project.domain_name,
@@ -118,7 +123,11 @@ function ProjectCard({
                 <div className="flex shrink-0 items-center gap-2.5">
                     <button
                         type="button"
-                        onClick={() => (onView ? onView(project) : navigate(`${basePath}/${project.id}`))}
+                        onClick={() =>
+                            onView
+                                ? onView(project)
+                                : navigate(`${basePath}/${project.id}${detailQuery}`)
+                        }
                         className="px-1 py-1 text-[12px] font-medium text-slate-600 transition hover:text-[#1E3A8A]"
                     >
                         View details
@@ -128,7 +137,7 @@ function ProjectCard({
                         type="button"
                         onClick={() => onSelect(project)}
                         disabled={!selectable}
-                        title={selectionBlockReason || ""}
+                        title={effectiveBlockReason || ""}
                         className={`rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-white transition ${
                             selectable
                                 ? "bg-[#1E3A8A] hover:bg-[#172f73]"

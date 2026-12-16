@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import {
     getProjects,
@@ -24,6 +24,7 @@ import {
     CheckCircle2,
     ArrowRight,
     AlertTriangle,
+    BookOpen,
 } from "lucide-react";
 
 const EMPTY_FILTERS = {
@@ -36,8 +37,17 @@ const EMPTY_FILTERS = {
 };
 
 function StudentMarketplace() {
-    const { user } = useAuth();
+    const { user, portalRules } = useAuth();
+    const [searchParams, setSearchParams] = useSearchParams();
     const basePath = "/student/projects";
+
+    const [selectedCourseId, setSelectedCourseId] = useState(
+        () => searchParams.get("courseId") || ""
+    );
+    const [resolvedCourseId, setResolvedCourseId] = useState(
+        () => searchParams.get("courseId") || ""
+    );
+    const [courses, setCourses] = useState(() => portalRules?.courses || []);
 
     const [projects, setProjects] = useState([]);
     const [pagination, setPagination] = useState(null);
@@ -65,12 +75,18 @@ function StudentMarketplace() {
     useEffect(() => {
         let active = true;
         Promise.all([
-            getMyProject().catch(() => ({ allocation: null })),
-            getMyProfile().catch(() => ({ profile: null })),
+            getMyProject(selectedCourseId || null).catch(() => ({ allocation: null })),
+            getMyProfile(selectedCourseId || null).catch(() => ({ profile: null })),
             getLookupTags().catch(() => ({ data: { categories: [], sdgs: [], domains: [] } })),
         ]).then(([allocRes, profRes, lookupRes]) => {
             if (!active) return;
             const allocation = allocRes?.allocation || null;
+            const nextCourses = allocRes?.courses || portalRules?.courses || [];
+            const nextCourseId =
+                selectedCourseId ||
+                (allocRes?.activeCourseId ? String(allocRes.activeCourseId) : "");
+            setCourses(nextCourses);
+            setResolvedCourseId(nextCourseId);
             setMyAllocation(allocation);
             setMyProfile(profRes?.profile || null);
             setLookups(lookupRes?.data || { categories: [], sdgs: [], domains: [] });
@@ -82,7 +98,7 @@ function StudentMarketplace() {
         return () => {
             active = false;
         };
-    }, []);
+    }, [selectedCourseId, portalRules?.courses]);
 
     useEffect(() => {
         if (checkingAllocation || hasActiveAllocation) return;
@@ -97,6 +113,7 @@ function StudentMarketplace() {
                     page,
                     limit: 9,
                     role: user?.role || "STUDENT",
+                    courseId: resolvedCourseId || undefined,
                 });
 
                 if (cancelled) return;
@@ -116,7 +133,21 @@ function StudentMarketplace() {
         return () => {
             cancelled = true;
         };
-    }, [checkingAllocation, hasActiveAllocation, filters, page, user, reloadKey]);
+    }, [checkingAllocation, hasActiveAllocation, filters, page, user, reloadKey, resolvedCourseId]);
+
+    const handleCourseSwitch = (courseId) => {
+        const next = courseId ? String(courseId) : "";
+        setCheckingAllocation(true);
+        setLoading(true);
+        setPage(1);
+        setSelectedCourseId(next);
+        setResolvedCourseId(next);
+        if (next) {
+            setSearchParams({ courseId: next }, { replace: true });
+        } else {
+            setSearchParams({}, { replace: true });
+        }
+    };
 
     const handleFilterChange = (field, value) => {
         setFilters((prev) => ({ ...prev, [field]: value }));
@@ -136,10 +167,15 @@ function StudentMarketplace() {
 
         try {
             setSelectLoading(true);
-            const response = await selectProjectForStudent(targetId);
+            const response = await selectProjectForStudent(
+                targetId,
+                resolvedCourseId || null
+            );
             showToast(response.message || "Project selection request submitted.");
             emitNotificationsUpdated();
-            const freshAllocRes = await getMyProject().catch(() => null);
+            const freshAllocRes = await getMyProject(resolvedCourseId || null).catch(
+                () => null
+            );
             setMyAllocation(
                 freshAllocRes?.allocation || {
                     ...response.allocation,
@@ -155,8 +191,14 @@ function StudentMarketplace() {
         }
     };
 
+    const activeCourse =
+        courses.find((c) => String(c.id) === String(resolvedCourseId)) ||
+        courses[0] ||
+        null;
+    const courseQuery = resolvedCourseId ? `?courseId=${resolvedCourseId}` : "";
+    const isIndividualMode = portalRules?.allocationMode === "INDIVIDUAL";
     const isNonLeaderMember = Boolean(
-        myProfile?.teamId && !myProfile?.isTeamLeader
+        !isIndividualMode && myProfile?.teamId && !myProfile?.isTeamLeader
     );
     const selectionBlockReason = isNonLeaderMember
         ? `You belong to team "${myProfile.teamName}". Only your team leader can select a project.`
@@ -171,11 +213,60 @@ function StudentMarketplace() {
                     Browse Project Ideas
                 </h1>
                 <p className="mt-0.5 text-[13px] text-slate-500">
+                    {activeCourse
+                        ? `${activeCourse.courseCode} · ${activeCourse.title} — `
+                        : ""}
                     {hasActiveAllocation
-                        ? "A project has already been allocated to you."
-                        : "Browse approved projects and select one for your allocation."}
+                        ? "A project has already been allocated to you for this course."
+                        : "Browse projects in the directory and select one for your allocation."}
                 </p>
             </div>
+
+            {courses.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                            <BookOpen size={14} className="text-[#1E3A8A]" />
+                            Select Course
+                        </div>
+                        {activeCourse && (
+                            <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    activeCourse.allowCrossCourseRepick
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : "bg-slate-100 text-slate-700"
+                                }`}
+                            >
+                                {activeCourse.allowCrossCourseRepick
+                                    ? "Allows re-picking ideas taken in other courses (except your own)"
+                                    : "Unique unassigned project ideas only"}
+                            </span>
+                        )}
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        {courses.map((course) => {
+                            const active =
+                                String(course.id) ===
+                                String(resolvedCourseId || activeCourse?.id || "");
+                            return (
+                                <button
+                                    key={course.id}
+                                    type="button"
+                                    onClick={() => handleCourseSwitch(course.id)}
+                                    className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                                        active
+                                            ? "border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs"
+                                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-200 hover:bg-[#EDF3FF] hover:text-[#1E3A8A]"
+                                    }`}
+                                >
+                                    <span className="font-mono">{course.courseCode}</span>
+                                    <span>{course.title}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
 
             {checkingAllocation ? (
                 <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-6 py-24 text-slate-500 shadow-sm">
@@ -223,7 +314,7 @@ function StudentMarketplace() {
 
                             <div className="mt-5 flex flex-wrap gap-3">
                                 <Link
-                                    to="/student/dashboard"
+                                    to={`/student/dashboard${courseQuery}`}
                                     className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl bg-[#23418F] px-4 text-sm font-semibold text-white transition hover:bg-[#1b3577]"
                                 >
                                     <span>View Project Dashboard</span>
@@ -286,7 +377,7 @@ function StudentMarketplace() {
                             <Search size={28} className="mx-auto text-slate-300" />
                             <p className="mt-2 text-[14px] font-semibold text-slate-700">No projects available</p>
                             <p className="mt-1 text-[12.5px] text-slate-500">
-                                No approved projects match your current filters.
+                                No projects match your current filters.
                             </p>
                         </div>
                     ) : (
@@ -301,6 +392,7 @@ function StudentMarketplace() {
                                         onSelect={setSelectTarget}
                                         selectionBlockReason={selectionBlockReason}
                                         selectionBlockLabel={selectionBlockLabel}
+                                        detailQuery={courseQuery}
                                     />
                                 ))}
                             </div>
@@ -323,8 +415,15 @@ function StudentMarketplace() {
                     setViewingProject(null);
                     setSelectTarget(project);
                 }}
-                selectDisabled={Boolean(selectionBlockReason)}
-                selectLabel={selectionBlockLabel || "Select Project"}
+                selectDisabled={
+                    Boolean(selectionBlockReason) ||
+                    viewingProject?.course_selectable === false
+                }
+                selectLabel={
+                    viewingProject?.course_selectable === false
+                        ? viewingProject?.course_block_label || "Unavailable"
+                        : selectionBlockLabel || "Select Project"
+                }
             />
 
             {/* Select confirmation */}

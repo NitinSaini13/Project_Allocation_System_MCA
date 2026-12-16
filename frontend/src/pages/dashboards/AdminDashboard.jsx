@@ -199,8 +199,7 @@ function AdminDashboard() {
                         {kpis.projects?.total || 0}
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
-                        {kpis.projects?.approved || 0} approved ·{" "}
-                        {kpis.projects?.pendingReview || 0} pending review
+                        {kpis.projects?.available || 0} available in directory
                     </p>
                 </div>
 

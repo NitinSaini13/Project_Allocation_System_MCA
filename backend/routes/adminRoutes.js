@@ -2,6 +2,7 @@ import express from "express";
 import {
     addAdminLookupTag,
     fetchSystemSettings,
+    getAdminActivityLogs,
     getAdminLookupTags,
     saveSystemSettings,
     toggleAdminLookupTag
@@ -48,6 +49,14 @@ router.patch(
     authorizeRoles("ADMIN"),
     doubleCsrfProtection,
     toggleAdminLookupTag
+);
+
+// Admin only: immutable audit activity logs
+router.get(
+    "/logs",
+    authenticateUser,
+    authorizeRoles("ADMIN"),
+    getAdminActivityLogs
 );
 
 export default router;
