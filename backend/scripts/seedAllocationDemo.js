@@ -130,9 +130,37 @@ const seedDemoData = async () => {
         // Seed Lookup Tags
         const catIndustry = await upsertLookupTag("CATEGORY", "IND", "Industry Problem");
         const catSmartCampus = await upsertLookupTag("CATEGORY", "CMP", "Smart Campus");
-        const sdg7 = await upsertLookupTag("SDG", "SDG 7", "Affordable and Clean Energy");
-        const sdg11 = await upsertLookupTag("SDG", "SDG 11", "Sustainable Cities & Communities");
-        const sdg3 = await upsertLookupTag("SDG", "SDG 3", "Good Health and Well-Being");
+        // Seed all 17 UN SDGs (idempotent; keeps existing labels/ids).
+        // Codes use the 'SDG n' format to match uq_lookup_tag (tag_type, code).
+        const SDG_TAGS = [
+            [1, "No Poverty"],
+            [2, "Zero Hunger"],
+            [3, "Good Health and Well-Being"],
+            [4, "Quality Education"],
+            [5, "Gender Equality"],
+            [6, "Clean Water and Sanitation"],
+            [7, "Affordable and Clean Energy"],
+            [8, "Decent Work and Economic Growth"],
+            [9, "Industry Innovation and Infrastructure"],
+            [10, "Reduced Inequalities"],
+            [11, "Sustainable Cities & Communities"],
+            [12, "Responsible Consumption and Production"],
+            [13, "Climate Action"],
+            [14, "Life Below Water"],
+            [15, "Life on Land"],
+            [16, "Peace Justice and Strong Institutions"],
+            [17, "Partnerships for the Goals"]
+        ];
+        const sdgIds = new Map();
+        for (const [sdgNum, sdgLabel] of SDG_TAGS) {
+            sdgIds.set(sdgNum, await upsertLookupTag("SDG", `SDG ${sdgNum}`, sdgLabel));
+        }
+        await db.execute(
+            `UPDATE lookup_tags SET is_active = TRUE WHERE tag_type = 'SDG'`
+        );
+        const sdg3 = sdgIds.get(3);
+        const sdg7 = sdgIds.get(7);
+        const sdg11 = sdgIds.get(11);
         const domAi = await upsertLookupTag("DOMAIN", "AI", "Artificial Intelligence");
         const domIot = await upsertLookupTag("DOMAIN", "IOT", "Internet of Things");
         const domWeb = await upsertLookupTag("DOMAIN", "WEB", "Web & Cloud");

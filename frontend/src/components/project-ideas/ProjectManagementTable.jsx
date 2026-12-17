@@ -3,6 +3,7 @@ import { Pencil } from "lucide-react";
 
 import { DifficultyBadge } from "./Badges";
 import { canEditProject } from "./ProjectDetailsModal";
+import { formatSdgList } from "../../utils/formatLabel";
 
 function ProjectManagementTable({
     projects,
@@ -93,7 +94,7 @@ function ProjectManagementTable({
                                     {project.category_name || "—"}
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">
-                                    {project.sdg_code || project.sdg_name || "—"}
+                                    {formatSdgList(project, { codesOnly: true }) || "—"}
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">
                                     {project.domain_name || "—"}

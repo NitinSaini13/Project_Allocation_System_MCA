@@ -1,5 +1,7 @@
 import { useNavigate } from "react-router-dom";
 
+import { formatSdgLabel } from "../../utils/formatLabel";
+
 const AVAILABILITY_BADGE_MAP = {
     AVAILABLE: {
         label: "Available",
@@ -49,10 +51,17 @@ function ProjectCard({
         AVAILABILITY_BADGE_MAP[project.availability_status] ||
         AVAILABILITY_BADGE_MAP.AVAILABLE;
 
+    const sdgItems =
+        Array.isArray(project.sdgs) && project.sdgs.length > 0
+            ? project.sdgs
+            : project.sdg_id || project.sdg_code || project.sdg_name
+              ? [{ id: project.sdg_id, code: project.sdg_code, name: project.sdg_name }]
+              : [];
+
     const metaTags = [
-        project.sdg_code || project.sdg_name,
-        project.category_name,
-        project.domain_name,
+        ...sdgItems.map((s) => ({ key: `sdg-${s.id}`, label: formatSdgLabel(s) })),
+        project.category_name ? { key: "category", label: project.category_name } : null,
+        project.domain_name ? { key: "domain", label: project.domain_name } : null,
     ].filter(Boolean);
 
     return (
@@ -89,10 +98,10 @@ function ProjectCard({
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {metaTags.map((tag) => (
                             <span
-                                key={tag}
+                                key={tag.key}
                                 className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-slate-600"
                             >
-                                {tag}
+                                {tag.label}
                             </span>
                         ))}
                     </div>

@@ -1,5 +1,7 @@
 import { CheckCircle2, ClipboardList, Trash2, Users, X } from "lucide-react";
 
+import { formatSdgList } from "../../utils/formatLabel";
+
 const AVAILABILITY_OPTIONS = [
     { value: "AVAILABLE", label: "Available" },
     { value: "FACULTY_ASSIGNED", label: "Faculty Assigned" },
@@ -136,10 +138,7 @@ export function ProjectDetailsCard({
         { label: "Category", value: project.category_name || "—" },
         {
             label: "Sustainable Goal",
-            value:
-                project.sdg_code && project.sdg_name
-                    ? `${project.sdg_code} — ${project.sdg_name}`
-                    : project.sdg_code || project.sdg_name || "—",
+            value: formatSdgList(project) || "—",
         },
         { label: "Domain", value: project.domain_name || "—" },
         {

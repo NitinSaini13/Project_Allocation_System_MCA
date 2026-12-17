@@ -127,6 +127,59 @@ const normalizeTags = (tags) => {
     return result;
 };
 
+// Normalize the multi-SDG payload: accepts `sdg_ids` (array) or legacy
+// `sdg_id` (scalar). Dedupes, keeps order, caps at 17 (UN SDG count).
+// The first id is the PRIMARY SDG stored on project_ideas.sdg_id.
+const normalizeSdgIds = (payload = {}) => {
+    const raw =
+        Array.isArray(payload.sdg_ids) && payload.sdg_ids.length > 0
+            ? payload.sdg_ids
+            : payload.sdg_id !== undefined && payload.sdg_id !== null && payload.sdg_id !== ""
+              ? [payload.sdg_id]
+              : [];
+
+    const seen = new Set();
+    const ids = [];
+    for (const value of raw) {
+        const n = Number(value);
+        if (!isPositiveInt(n) || seen.has(n)) continue;
+        seen.add(n);
+        ids.push(n);
+        if (ids.length >= 17) break;
+    }
+    return ids;
+};
+
+// Verify every selected id is an ACTIVE SDG row in lookup_tags.
+const verifyActiveSdgs = async (connection, sdgIds) => {
+    if (sdgIds.length === 0) return;
+    const placeholders = sdgIds.map(() => "?").join(",");
+    const [rows] = await connection.execute(
+        `SELECT id FROM lookup_tags
+         WHERE tag_type = 'SDG' AND is_active = TRUE AND id IN (${placeholders})`,
+        sdgIds
+    );
+    if (rows.length !== sdgIds.length) {
+        throw new Error("One or more selected SDGs are invalid or inactive.");
+    }
+};
+
+// Replace a project's project_sdg_tags rows inside the caller's transaction.
+const syncProjectSdgTags = async (connection, projectId, sdgIds) => {
+    await connection.execute(
+        `DELETE FROM project_sdg_tags WHERE project_id = ?`,
+        [projectId]
+    );
+    if (sdgIds.length > 0) {
+        const values = sdgIds.map(() => "(?, ?)").join(", ");
+        const params = sdgIds.flatMap((sdgId) => [projectId, sdgId]);
+        await connection.execute(
+            `INSERT INTO project_sdg_tags (project_id, sdg_id) VALUES ${values}`,
+            params
+        );
+    }
+};
+
 export const resolveOrCreateDomainId = async (connection, domainId, customDomain) => {
     const cleanCustom = customDomain ? String(customDomain).trim().slice(0, 100) : "";
     if (cleanCustom && (domainId === "OTHER" || !domainId)) {
@@ -177,6 +230,7 @@ const validateProjectPayload = ({
     title,
     description,
     category_id,
+    sdg_ids,
     sdg_id,
     domain_id,
     custom_domain,
@@ -189,7 +243,9 @@ const validateProjectPayload = ({
     }
     if (!description || !String(description).trim()) throw new Error("Description is required.");
     if (!isPositiveInt(category_id)) throw new Error("A valid category_id is required.");
-    if (!isPositiveInt(sdg_id)) throw new Error("A valid sdg_id is required.");
+    if (normalizeSdgIds({ sdg_ids, sdg_id }).length === 0) {
+        throw new Error("At least one valid SDG is required.");
+    }
     const hasCustomDomain = Boolean(custom_domain && String(custom_domain).trim());
     if (!isPositiveInt(domain_id) && !hasCustomDomain) {
         throw new Error("A valid domain or custom domain is required.");
@@ -233,7 +289,51 @@ const attachTags = async (projects) => {
     }));
 };
 
-const shapeProjects = async (rows) => attachTags(rows);
+// Fetch all SDG tags for a list of project rows (single IN query, no N+1)
+// and attach them as `sdgs: [{id, code, name}]`.
+// Ordering: primary SDG (project_ideas.sdg_id) first, then numeric SDG order.
+const attachSdgs = async (projects) => {
+    if (projects.length === 0) return projects;
+
+    const ids = projects.map((p) => p.id);
+    const placeholders = ids.map(() => "?").join(",");
+
+    let rows = [];
+    try {
+        [rows] = await db.execute(
+            `SELECT pst.project_id AS projectId, lt.id, lt.code, lt.label AS name
+             FROM project_sdg_tags pst
+             INNER JOIN lookup_tags lt ON lt.id = pst.sdg_id
+             WHERE pst.project_id IN (${placeholders})`,
+            ids
+        );
+    } catch (error) {
+        // project_sdg_tags may not exist yet (pre-migration) — degrade gracefully.
+        console.error("attachSdgs failed:", error.message);
+        return projects.map((p) => ({ ...p, sdgs: [] }));
+    }
+
+    const sdgNumeric = (code) =>
+        parseInt(String(code || "").replace(/\D/g, ""), 10) || 0;
+
+    const map = new Map();
+    for (const row of rows) {
+        if (!map.has(row.projectId)) map.set(row.projectId, []);
+        map.get(row.projectId).push({ id: row.id, code: row.code, name: row.name });
+    }
+
+    return projects.map((p) => {
+        const list = (map.get(p.id) || []).slice().sort((a, b) => {
+            const aPrimary = Number(a.id) === Number(p.sdg_id) ? 0 : 1;
+            const bPrimary = Number(b.id) === Number(p.sdg_id) ? 0 : 1;
+            if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+            return sdgNumeric(a.code) - sdgNumeric(b.code);
+        });
+        return { ...p, sdgs: list };
+    });
+};
+
+const shapeProjects = async (rows) => attachSdgs(await attachTags(rows));
 
 // Generate PRJ-YYYY-XXXX inside the caller's transaction.
 // Relies on UNIQUE project_code; concurrent duplicates surface as DB errors.
@@ -275,11 +375,13 @@ const insertProject = async (payload, contributor) => {
     }
 
     const tags = normalizeTags(payload.tags);
+    const sdgIds = normalizeSdgIds(payload);
     const connection = await db.getConnection();
 
     try {
         await connection.beginTransaction();
 
+        await verifyActiveSdgs(connection, sdgIds);
         const resolvedDomainId = await resolveOrCreateDomainId(
             connection,
             payload.domain_id,
@@ -304,7 +406,7 @@ const insertProject = async (payload, contributor) => {
                 contributor.alumniId ?? null,
                 contributor.facultyId ?? null,
                 Number(payload.category_id),
-                Number(payload.sdg_id),
+                sdgIds[0],
                 resolvedDomainId,
                 payload.difficulty,
                 allowMultipleTeams ? 1 : 0,
@@ -323,6 +425,8 @@ const insertProject = async (payload, contributor) => {
                 params
             );
         }
+
+        await syncProjectSdgTags(connection, projectId, sdgIds);
 
         await connection.commit();
 
@@ -529,8 +633,14 @@ export const listProjects = async ({
     }
 
     if (sdg_id && isPositiveInt(sdg_id)) {
-        where.push("p.sdg_id = ?");
-        params.push(Number(sdg_id));
+        // Match projects where this SDG is the primary OR any tagged SDG.
+        where.push(
+            `(p.sdg_id = ? OR EXISTS (
+                SELECT 1 FROM project_sdg_tags pst
+                WHERE pst.project_id = p.id AND pst.sdg_id = ?
+            ))`
+        );
+        params.push(Number(sdg_id), Number(sdg_id));
     }
 
     if (domain_id && isPositiveInt(domain_id)) {
@@ -674,6 +784,7 @@ export const updateProject = async (id, payload, user) => {
     validateProjectPayload(payload);
 
     const tags = normalizeTags(payload.tags);
+    const sdgIds = normalizeSdgIds(payload);
     const allowMultipleTeams =
         payload.allow_multiple_teams ?? payload.multi_team_eligible ?? existing.allow_multiple_teams;
 
@@ -682,6 +793,7 @@ export const updateProject = async (id, payload, user) => {
     try {
         await connection.beginTransaction();
 
+        await verifyActiveSdgs(connection, sdgIds);
         const resolvedDomainId = await resolveOrCreateDomainId(
             connection,
             payload.domain_id,
@@ -702,13 +814,15 @@ export const updateProject = async (id, payload, user) => {
                 String(payload.title).trim(),
                 String(payload.description).trim(),
                 Number(payload.category_id),
-                Number(payload.sdg_id),
+                sdgIds[0],
                 resolvedDomainId,
                 payload.difficulty,
                 allowMultipleTeams ? 1 : 0,
                 Number(id),
             ]
         );
+
+        await syncProjectSdgTags(connection, Number(id), sdgIds);
 
         // Replace tech tags atomically.
         await connection.execute(
@@ -742,7 +856,7 @@ export const updateProject = async (id, payload, user) => {
                 String(payload.title).trim(),
                 String(payload.description).trim(),
                 Number(payload.category_id),
-                Number(payload.sdg_id),
+                sdgIds[0],
                 resolvedDomainId,
                 payload.difficulty,
                 tags.join(", ").slice(0, 500),
@@ -959,6 +1073,13 @@ export const getLookupTags = async () => {
             const key = map[row.tag_type];
             if (key) lookups[key].push({ id: row.id, name: row.label, code: row.code });
         }
+
+        // SDGs display in numeric order (SDG 1 .. SDG 17) regardless of id.
+        lookups.sdgs.sort(
+            (a, b) =>
+                (parseInt(String(a.code).replace(/\D/g, ""), 10) || 0) -
+                (parseInt(String(b.code).replace(/\D/g, ""), 10) || 0)
+        );
 
         lookupTagsCache = lookups;
         lookupTagsExpiresAt = Date.now() + LOOKUP_CACHE_TTL_MS;
