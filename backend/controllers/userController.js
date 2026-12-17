@@ -10,7 +10,11 @@ import {
     uploadAvatarBuffer
 } from "../services/cloudinaryService.js";
 import { createUser, hashUserPassword } from "../services/userService.js";
-import { requestPasswordSetupOrReset } from "../services/passwordService.js";
+import {
+    createTemporaryCredentials,
+    issueTemporaryCredentialsForUser,
+    sendTemporaryActivationEmail
+} from "../services/passwordService.js";
 import { createBulkNotifications, createNotification } from "../services/notificationService.js";
 import { resolveEffectiveClassRules, resolveTeamCapacityLimit } from "../services/sectionService.js";
 import { recordActivityLog } from "../services/auditLogService.js";
@@ -21,6 +25,8 @@ export const createInternalUser = async (req, res) => {
 
     try {
         const { name, email, collegeId, role, section, password } = req.body;
+        const hasManualPassword = typeof password === "string" && password.length > 0;
+        const tempCreds = hasManualPassword ? null : await createTemporaryCredentials();
 
         createdUser = await createUser({
             name,
@@ -29,6 +35,9 @@ export const createInternalUser = async (req, res) => {
             role,
             section: role === "STUDENT" ? section || null : null,
             password,
+            tempPasswordHash: tempCreds?.temporaryPasswordHash || null,
+            tempPasswordExpiresAt: tempCreds?.expiresAt || null,
+            mustChangePassword: Boolean(tempCreds),
             createdBy: req.user.id
         });
 
@@ -75,11 +84,19 @@ export const createInternalUser = async (req, res) => {
 
         let emailDelivered = true;
         try {
-            await requestPasswordSetupOrReset(createdUser.email);
+            await sendTemporaryActivationEmail({
+                name: createdUser.name,
+                email: createdUser.email,
+                role: createdUser.role,
+                temporaryPassword: tempCreds.temporaryPassword,
+                expiresAt: tempCreds.expiresAt,
+                expiryDays: tempCreds.expiryDays,
+                isResend: false
+            });
         } catch (emailError) {
             emailDelivered = false;
             console.warn(
-                `Activation email skipped for ${createdUser.email}:`,
+                `Activation email failed for ${createdUser.email}:`,
                 emailError.message
             );
         }
@@ -91,15 +108,15 @@ export const createInternalUser = async (req, res) => {
             entityType: createdUser.role,
             entityId: createdUser.id,
             entityLabel: `${createdUser.name} (${createdUser.email})`,
-            description: `${req.user?.name || "Admin"} created ${createdUser.role} account for ${createdUser.name} (${createdUser.email}).`
+            description: `${req.user?.name || "Admin"} created ${createdUser.role} account for ${createdUser.name} (${createdUser.email}) with temporary activation credentials.`
         });
 
         return res.status(201).json({
             success: true,
             emailDelivered,
             message: emailDelivered
-                ? "Account created and activation email sent."
-                : "Account created. Activation email could not be sent (SMTP not configured).",
+                ? "Account created and temporary activation credentials emailed."
+                : "Account created with temporary credentials, but activation email delivery failed. You can resend activation credentials anytime.",
             user: createdUser
         });
 
@@ -298,12 +315,17 @@ const importUsersByRole = async (req, res, role) => {
                     throw new Error("Duplicate ID within this Excel file.");
                 }
 
+                const tempCreds = await createTemporaryCredentials();
+
                 const user = await createUser({
                     name,
                     email,
                     collegeId,
                     role,
                     section,
+                    tempPasswordHash: tempCreds.temporaryPasswordHash,
+                    tempPasswordExpiresAt: tempCreds.expiresAt,
+                    mustChangePassword: true,
                     createdBy: req.user.id
                 });
 
@@ -351,7 +373,15 @@ const importUsersByRole = async (req, res, role) => {
 
                 // Email failure does not delete the created account.
                 try {
-                    await requestPasswordSetupOrReset(user.email);
+                    await sendTemporaryActivationEmail({
+                        name: user.name,
+                        email: user.email,
+                        role,
+                        temporaryPassword: tempCreds.temporaryPassword,
+                        expiresAt: tempCreds.expiresAt,
+                        expiryDays: tempCreds.expiryDays,
+                        isResend: false
+                    });
                 } catch (emailError) {
                     console.error(
                         `Activation email failed for ${user.email}:`,
@@ -361,7 +391,7 @@ const importUsersByRole = async (req, res, role) => {
                     emailFailed.push({
                         row: rowNumber,
                         email: user.email,
-                        message: "Account created, but activation email failed."
+                        message: emailError.message || "Account created, but activation email failed."
                     });
                 }
 
@@ -487,6 +517,9 @@ export const listDirectoryUsers = async (req, res) => {
             `SELECT u.id, u.name, u.email, u.college_id AS collegeId, u.mobile,
                     u.alternate_email AS alternateEmail, u.avatar_url AS avatarUrl,
                     u.account_status AS status, u.section, u.created_at AS createdAt,
+                    u.must_change_password AS mustChangePassword,
+                    u.temp_password_expires_at AS tempPasswordExpiresAt,
+                    (u.temp_password_hash IS NOT NULL) AS hasTempPassword,
                     sp.batch, sp.department, sp.course, sp.semester,
                     sp.assigned_faculty_id AS assignedFacultyId,
                     COALESCE(sf.name, tf.name) AS assignedFacultyName,
@@ -674,6 +707,10 @@ export const updateDirectoryUser = async (req, res) => {
              college_id = COALESCE(?, college_id), mobile = COALESCE(?, mobile),
              alternate_email = COALESCE(?, alternate_email),
              password_hash = COALESCE(?, password_hash),
+             temp_password_hash = CASE WHEN ? THEN NULL ELSE temp_password_hash END,
+             temp_password_expires_at = CASE WHEN ? THEN NULL ELSE temp_password_expires_at END,
+             must_change_password = CASE WHEN ? THEN FALSE ELSE must_change_password END,
+             password_changed_at = CASE WHEN ? THEN NOW() ELSE password_changed_at END,
              account_status = COALESCE(?, account_status),
              section = COALESCE(?, section) WHERE id = ?`,
             [
@@ -683,6 +720,10 @@ export const updateDirectoryUser = async (req, res) => {
                 mobile ?? null,
                 alternateEmail ?? null,
                 nextPasswordHash,
+                hasNewPassword ? 1 : 0,
+                hasNewPassword ? 1 : 0,
+                hasNewPassword ? 1 : 0,
+                hasNewPassword ? 1 : 0,
                 targetStatus,
                 role === "STUDENT" ? (section ?? null) : null,
                 id
@@ -730,6 +771,80 @@ export const updateDirectoryUser = async (req, res) => {
             message: error.code === "ER_DUP_ENTRY"
                 ? "Email or College ID already exists."
                 : "Unable to update record."
+        });
+    }
+};
+
+
+export const resendActivationCredentials = async (req, res) => {
+    const id = Number(req.params.id);
+    const role = String(req.params.role || "").toUpperCase();
+
+    if (!Number.isInteger(id) || id <= 0 || !["STUDENT", "FACULTY"].includes(role)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid user."
+        });
+    }
+
+    try {
+        const [rows] = await db.execute(
+            `SELECT id, name, email, role, account_status AS accountStatus,
+                    must_change_password AS mustChangePassword
+             FROM users
+             WHERE id = ? AND role = ?
+             LIMIT 1`,
+            [id, role]
+        );
+
+        if (!rows.length) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found."
+            });
+        }
+
+        const targetUser = rows[0];
+
+        if (targetUser.accountStatus === "INACTIVE" || targetUser.accountStatus === "ON_LEAVE") {
+            return res.status(400).json({
+                success: false,
+                message: "Cannot send activation credentials to an inactive or on-leave account."
+            });
+        }
+
+        if (targetUser.accountStatus === "ACTIVE" && !targetUser.mustChangePassword) {
+            return res.status(400).json({
+                success: false,
+                message: "This account is already activated."
+            });
+        }
+
+        const result = await issueTemporaryCredentialsForUser(targetUser, { isResend: true });
+
+        await recordActivityLog({
+            actor: req.user,
+            action: "ACTIVATION_CREDENTIALS_RESENT",
+            module: "DIRECTORY",
+            entityType: role,
+            entityId: targetUser.id,
+            entityLabel: `${targetUser.name} (${targetUser.email})`,
+            description: `${req.user?.name || "Admin"} reissued temporary activation credentials for ${targetUser.name} (${targetUser.email}). Email delivered: ${result.emailDelivered ? "yes" : "no"}.`
+        });
+
+        return res.json({
+            success: true,
+            emailDelivered: result.emailDelivered,
+            expiresAt: result.expiresAt,
+            message: result.emailDelivered
+                ? `New temporary credentials sent to ${targetUser.email}. Previous credentials have been invalidated.`
+                : `New temporary credentials were issued and previous credentials were invalidated, but email delivery failed (${result.emailError}).`
+        });
+    } catch (error) {
+        console.error("Resend activation credentials error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: error.message || "Unable to resend activation credentials."
         });
     }
 };

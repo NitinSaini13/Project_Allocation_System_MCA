@@ -2,6 +2,7 @@
 import express from "express";
 
 import {
+    authenticateSession,
     authenticateUser,
     authorizeRoles
 } from "../middleware/authMiddleware.js";
@@ -12,10 +13,10 @@ import {
 
 const router = express.Router();
 
-// Generate CSRF token for authenticated user
+// Generate CSRF token for authenticated or pending-activation session
 router.get(
     "/csrf-token",
-    authenticateUser,
+    authenticateSession,
     (req, res) => {
         const csrfToken = generateCsrfToken(req, res);
 
@@ -27,7 +28,7 @@ router.get(
 );
 
 // Get currently logged-in user (alongside a fresh CSRF token to avoid an extra round-trip)
-router.get("/me", authenticateUser, (req, res) => {
+router.get("/me", authenticateSession, (req, res) => {
     const csrfToken = generateCsrfToken(req, res);
 
     return res.status(200).json({

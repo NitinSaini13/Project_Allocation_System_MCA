@@ -5,6 +5,7 @@ import DashboardLayout from "./components/dashboard/DashboardLayout";
 import { AuthProvider } from "./context/AuthContext";
 
 const Login = lazy(() => import("./pages/Login"));
+const ChangePassword = lazy(() => import("./pages/ChangePassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const AdminDashboard = lazy(() => import("./pages/dashboards/AdminDashboard"));
@@ -50,9 +51,15 @@ function App() {
                     <Routes>
                         {/* Public Routes */}
                         <Route path="/" element={<Login />} />
+                        <Route path="/login" element={<Login />} />
                         <Route path="/reset-password" element={<ResetPassword />} />
                         <Route path="/forgot-password" element={<ForgotPassword />} />
                         <Route path="/alumni/invitation" element={<AlumniInvitationPage />} />
+
+                        {/* Mandatory First-Login Password Change */}
+                        <Route element={<ProtectedRoute requirePasswordChangeOnly />}>
+                            <Route path="/change-password" element={<ChangePassword />} />
+                        </Route>
 
                         {/* Admin Routes */}
                         <Route element={<ProtectedRoute allowedRoles={["ADMIN"]} />}>
@@ -113,8 +120,9 @@ function App() {
                             </Route>
                         </Route>
 
-                        {/* Unauthorized */}
+                        {/* Unauthorized & Fallback */}
                         <Route path="/unauthorized" element={<h1>403 - Access Denied</h1>} />
+                        <Route path="*" element={<Navigate to="/" replace />} />
                     </Routes>
                 </Suspense>
             </AuthProvider>

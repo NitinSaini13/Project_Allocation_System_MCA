@@ -9,6 +9,9 @@ export const createDirectoryUser = async (payload) =>
 export const updateDirectoryUser = async (role, id, payload) =>
     (await api.patch(`/users/directory/${role}/${id}`, payload)).data;
 
+export const resendActivationCredentials = async (role, id) =>
+    (await api.post(`/users/directory/${role}/${id}/resend-activation`)).data;
+
 export const importDirectory = async (role, file) => {
     const data = new FormData();
     data.append("file", file);

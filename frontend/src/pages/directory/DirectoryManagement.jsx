@@ -1,8 +1,32 @@
 import { useEffect, useState } from "react";
-import { Download, Plus, Search, Upload, Users, X, RefreshCw } from "lucide-react";
-import { createDirectoryUser, getDirectory, importDirectory, updateDirectoryUser, exportDirectory } from "../../services/directoryService";
+import { Download, Plus, Search, Upload, Users, X, RefreshCw, Send } from "lucide-react";
+import { createDirectoryUser, getDirectory, importDirectory, resendActivationCredentials, updateDirectoryUser, exportDirectory } from "../../services/directoryService";
 import { getKnownSections } from "../../services/sectionService";
 import formatStatusLabel from "../../utils/formatLabel";
+
+const formatShortDate = (value) => {
+    if (!value) return "";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return "";
+    return parsed.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+};
+
+const getActivationHint = (row) => {
+    if (row.status !== "PENDING_ACTIVATION") return null;
+    if (!row.hasTempPassword) {
+        return { label: "No temp credentials issued", tone: "text-slate-500" };
+    }
+    const expiresMs = row.tempPasswordExpiresAt
+        ? new Date(row.tempPasswordExpiresAt).getTime()
+        : 0;
+    if (!expiresMs || Number.isNaN(expiresMs) || expiresMs <= Date.now()) {
+        return { label: "Temp password expired", tone: "text-red-600" };
+    }
+    return {
+        label: `Expires ${formatShortDate(row.tempPasswordExpiresAt)}`,
+        tone: "text-slate-500"
+    };
+};
 
 const emptyForm = { name: "", email: "", collegeId: "", mobile: "", password: "", batch: "2025-27", department: "MCA Department", course: "MCA", semester: "3", section: "", designation: "", assignedFacultyId: "", status: "ACTIVE" };
 
@@ -19,6 +43,8 @@ export default function DirectoryManagement({ role }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
+    const [warning, setWarning] = useState("");
+    const [resendingId, setResendingId] = useState(null);
     const [modal, setModal] = useState(false);
     const [editing, setEditing] = useState(null);
     const [form, setForm] = useState(emptyForm);
@@ -87,25 +113,64 @@ export default function DirectoryManagement({ role }) {
         setModal(true);
     };
     const submit = async (e) => {
-        e.preventDefault(); setSaving(true); setNotice(""); setError("");
+        e.preventDefault(); setSaving(true); setNotice(""); setWarning(""); setError("");
         try {
             let noticeMsg = "Record updated successfully.";
+            let emailFailedWarning = "";
             if (editing) {
                 await updateDirectoryUser(role, editing.id, form);
             } else {
                 const res = await createDirectoryUser({ ...form, role });
-                noticeMsg = res?.message || "Account created.";
+                if (res?.emailDelivered === false && !form.password) {
+                    noticeMsg = "";
+                    emailFailedWarning = res.message || "Account created with temporary credentials, but activation email delivery failed.";
+                } else {
+                    noticeMsg = res?.message || "Account created.";
+                }
             }
             setNotice(noticeMsg);
+            setWarning(emailFailedWarning);
             setModal(false); await load();
         } catch (e) { setError(e.response?.data?.message || "Unable to save record."); }
         finally { setSaving(false); }
     };
     const importFile = async (e) => {
         const file = e.target.files?.[0]; if (!file) return;
-        try { const result = await importDirectory(role, file); setNotice(`${result.summary.created} created, ${result.summary.failed} failed.`); await load(); }
+        setNotice(""); setWarning(""); setError("");
+        try {
+            const result = await importDirectory(role, file);
+            const { created = 0, failed = 0, emailFailed = 0 } = result.summary || {};
+            if (emailFailed > 0 || failed > 0) {
+                const parts = [`${created} account(s) created`];
+                if (failed > 0) parts.push(`${failed} row(s) failed validation`);
+                if (emailFailed > 0) parts.push(`${emailFailed} activation email(s) failed to deliver (accounts kept — click Resend to retry)`);
+                setWarning(parts.join(" · "));
+            } else {
+                setNotice(`${created} account(s) created and activation emails sent.`);
+            }
+            await load();
+        }
         catch (err) { setError(err.response?.data?.message || "Import failed."); }
         e.target.value = "";
+    };
+    const handleResendActivation = async (row) => {
+        setResendingId(row.id);
+        setNotice("");
+        setWarning("");
+        setError("");
+        try {
+            const res = await resendActivationCredentials(role, row.id);
+            if (res?.emailDelivered === false) {
+                setWarning(res.message || `New credentials issued for ${row.email}, but email delivery failed.`);
+            } else {
+                setNotice(res?.message || `Activation credentials sent to ${row.email}.`);
+            }
+            await load();
+        } catch (err) {
+            setError(err.response?.data?.message || "Unable to resend activation credentials.");
+        } finally {
+            setResendingId(null);
+        }
     };
     const exportXlsx = async () => {
         try { await exportDirectory(role); }
@@ -123,6 +188,7 @@ export default function DirectoryManagement({ role }) {
             </div>
         </div>
         {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
+        {warning && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{warning}</div>}
         {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         <div className="grid gap-4 sm:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-5"><p className="text-sm text-slate-500">Total records</p><p className="mt-2 text-3xl font-bold text-slate-900">{summary.total}</p></div>
@@ -144,6 +210,7 @@ export default function DirectoryManagement({ role }) {
                         { label: "Email", cls: "" },
                         { label: "Academic & Project", cls: "" },
                         { label: "Assigned Faculty", cls: "" },
+                        { label: "Status", cls: "" },
                         { label: "Action", cls: "text-right" }
                     ]
                     : [
@@ -162,13 +229,34 @@ export default function DirectoryManagement({ role }) {
                             : r.status === "PENDING_ACTIVATION" || r.status === "ON_LEAVE"
                               ? "bg-amber-50 text-amber-700"
                               : "bg-slate-100 text-slate-600";
+                    const activationHint = getActivationHint(r);
+                    const canResend = r.status === "PENDING_ACTIVATION";
                     return <tr key={r.id} className="align-top hover:bg-slate-50/70">
                     <td className="px-5 py-4"><p className="font-semibold text-slate-900">{r.name}</p><p className="mt-1 text-xs text-slate-500">{r.collegeId}</p></td>
                     <td className="px-5 py-4 text-slate-600">{r.email}</td>
                     <td className="px-5 py-4 text-slate-600">{isStudent ? <>{r.batch || "—"} · Sem {r.semester || "—"}<p className="text-xs text-slate-400">{r.department || "MCA Department"} · {r.course || "MCA"}</p><p className="text-xs text-slate-400">{r.selectedProject || "No project selected"}</p></> : <>{r.facultyDepartment || "MCA Department"}<p className="text-xs text-slate-400">{r.designation || "Designation not set"}</p></>}</td>
                     <td className="px-5 py-4 text-slate-600">{isStudent ? (r.assignedFacultyName || "No faculty assigned") : `${r.supervisedProjects || 0} projects · ${r.guidedStudents || 0} students guided`}</td>
-                    {!isStudent && <td className="px-5 py-4 whitespace-nowrap"><span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadgeClass}`}>{formatStatusLabel(r.status)}</span></td>}
-                    <td className="px-5 py-4 text-right whitespace-nowrap"><button onClick={()=>openEdit(r)} className="font-semibold text-blue-700 hover:underline">Edit</button></td>
+                    <td className="px-5 py-4 whitespace-nowrap">
+                        <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadgeClass}`}>{formatStatusLabel(r.status)}</span>
+                        {activationHint && <p className={`mt-1 text-[11px] font-medium ${activationHint.tone}`}>{activationHint.label}</p>}
+                    </td>
+                    <td className="px-5 py-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-3">
+                            {canResend && (
+                                <button
+                                    type="button"
+                                    disabled={resendingId === r.id}
+                                    onClick={() => handleResendActivation(r)}
+                                    className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                                    title="Generate and email fresh temporary credentials"
+                                >
+                                    <Send size={13} />
+                                    {resendingId === r.id ? "Sending…" : "Resend"}
+                                </button>
+                            )}
+                            <button onClick={()=>openEdit(r)} className="font-semibold text-blue-700 hover:underline">Edit</button>
+                        </div>
+                    </td>
                 </tr>;
                 })}</tbody>
             </table></div>}
@@ -187,9 +275,9 @@ export default function DirectoryManagement({ role }) {
                     {[["Full name", "name"], ["Email address", "email"], ["College ID", "collegeId"], ["Mobile number", "mobile"]].map(([label, key]) => <label key={key} className="text-sm font-medium text-slate-700">{label}<input required={["name", "email", "collegeId"].includes(key)} type={key === "email" ? "email" : "text"} value={form[key] || ""} onChange={e => setForm({ ...form, [key]: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400" /></label>)}
                     {isStudent ? <>{[["Batch", "batch"], ["Semester", "semester"], ["Department", "department"], ["Course", "course"]].map(([label, key]) => <label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key] || ""} onChange={e => setForm({ ...form, [key]: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400" /></label>)}<label className="text-sm font-medium text-slate-700">Section<select value={form.section || ""} onChange={e => setForm({ ...form, section: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 outline-none focus:border-blue-400"><option value="">No section assigned</option>{[...new Set([...sectionOptions, ...(form.section ? [form.section] : [])])].map((sec) => <option key={sec} value={sec}>{sec}</option>)}</select></label><label className="text-sm font-medium text-slate-700">Assigned faculty mentor<select value={form.assignedFacultyId || ""} onChange={e => setForm({ ...form, assignedFacultyId: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 outline-none focus:border-blue-400"><option value="">No faculty assigned</option>{facultyOptions.map(f => <option key={f.id} value={f.id}>{f.name} ({f.designation || "Faculty"})</option>)}</select></label></> : <>{[["Department", "department"], ["Designation", "designation"], ["Room number", "roomNo"], ["Extension", "extensionNo"]].map(([label, key]) => <label key={key} className="text-sm font-medium text-slate-700">{label}<input value={form[key] || ""} onChange={e => setForm({ ...form, [key]: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400" /></label>)}</>}
                     {editing && <label className="text-sm font-medium text-slate-700">Account status<select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option value="ACTIVE">Active</option><option value="ON_LEAVE">On Leave</option><option value="INACTIVE">Inactive</option><option value="PENDING_ACTIVATION">Pending Activation</option></select></label>}
-                    <label className="text-sm font-medium text-slate-700 sm:col-span-2">{editing ? "Set / reset password (optional)" : "Initial password (optional)"}<input type="password" minLength={8} maxLength={72} autoComplete="new-password" placeholder={editing ? "Leave blank to keep existing password (min 8 chars to set/reset)" : "Leave blank to send email activation link (min 8 chars to activate immediately)"} value={form.password || ""} onChange={e => { const pw = e.target.value; setForm((prev) => ({ ...prev, password: pw, status: editing && prev.status === "PENDING_ACTIVATION" && pw ? "ACTIVE" : prev.status })); }} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400" /></label>
+                    <label className="text-sm font-medium text-slate-700 sm:col-span-2">{editing ? "Set / reset password (optional)" : "Initial password (optional)"}<input type="password" minLength={8} maxLength={72} autoComplete="new-password" placeholder={editing ? "Leave blank to keep existing password (min 8 chars to set/reset)" : "Leave blank to email temporary login credentials (min 8 chars to activate immediately)"} value={form.password || ""} onChange={e => { const pw = e.target.value; setForm((prev) => ({ ...prev, password: pw, status: editing && prev.status === "PENDING_ACTIVATION" && pw ? "ACTIVE" : prev.status })); }} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-blue-400" /></label>
                 </div>
-                {!editing && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-800">{form.password ? "Entering an initial password activates this account immediately so the user can sign in right away." : "Leave password blank to keep Pending Activation and send an email activation link."}</p>}
+                {!editing && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-800">{form.password ? "Entering an initial password activates this account immediately so the user can sign in right away." : "Leave password blank to keep Pending Activation and email a temporary password (valid for 7 days) requiring password change on first login."}</p>}
                 <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setModal(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold">Cancel</button><button disabled={saving} className="rounded-xl bg-[#23418F] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{saving ? "Saving…" : "Save record"}</button></div>
             </form>
         </div>}

@@ -36,9 +36,14 @@ export const AuthProvider = ({ children }) => {
             try {
                 const response = await getCurrentUser();
                 setUser(response.user);
-                if (response.user) {
+                const pendingActivation =
+                    Boolean(response.user?.mustChangePassword) ||
+                    response.user?.accountStatus === "PENDING_ACTIVATION";
+                if (response.user && !pendingActivation) {
                     const rulesRes = await getMyPortalRules().catch(() => null);
                     setPortalRules(rulesRes?.rules || null);
+                } else {
+                    setPortalRules(null);
                 }
             } catch {
                 setUser(null);
@@ -54,10 +59,15 @@ export const AuthProvider = ({ children }) => {
     // Save user after successful login
     const login = (userData) => {
         setUser(userData);
-        if (userData) {
+        const pendingActivation =
+            Boolean(userData?.mustChangePassword) ||
+            userData?.accountStatus === "PENDING_ACTIVATION";
+        if (userData && !pendingActivation) {
             getMyPortalRules()
                 .then((res) => setPortalRules(res?.rules || null))
                 .catch(() => setPortalRules(null));
+        } else {
+            setPortalRules(null);
         }
     };
 

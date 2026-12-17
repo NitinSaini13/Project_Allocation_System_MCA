@@ -1,7 +1,7 @@
 import express from "express";
 import {
     createInternalUser, importStudents, importFaculty,
-    listDirectoryUsers, updateDirectoryUser, getMyProfile,
+    listDirectoryUsers, updateDirectoryUser, resendActivationCredentials, getMyProfile,
     updateMyProfile, uploadMyAvatar, listTeams, createTeam, addTeamMembers, removeTeamMember, updateTeamFaculty, exportDirectory
 } from "../controllers/userController.js";
 import { authenticateUser, authorizeRoles } from "../middleware/authMiddleware.js";
@@ -15,6 +15,7 @@ router.use(authenticateUser);
 router.get("/directory/:role", authorizeRoles("ADMIN"), listDirectoryUsers);
 router.get("/export/:role", authorizeRoles("ADMIN"), exportDirectory);
 router.patch("/directory/:role/:id", authorizeRoles("ADMIN"), doubleCsrfProtection, updateDirectoryUser);
+router.post("/directory/:role/:id/resend-activation", authorizeRoles("ADMIN"), doubleCsrfProtection, resendActivationCredentials);
 
 // Current student & faculty profile and Cloudinary avatar uploads.
 router.get("/profile/me", authorizeRoles("STUDENT", "FACULTY"), getMyProfile);

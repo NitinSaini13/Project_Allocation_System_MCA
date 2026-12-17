@@ -12,6 +12,7 @@ import kietCampus from "../assets/campus.png";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { loginUser } from "../services/authService";
+import { getDashboardPathByRole } from "../utils/roleRoutes";
 import { Link } from "react-router-dom";
 
 const BLUE = "#1463F3";
@@ -236,6 +237,7 @@ function Login() {
   const { login } = useAuth();
 
   const [error, setError] = useState("");
+  const [errorCode, setErrorCode] = useState("");
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async (e) => {
@@ -244,20 +246,24 @@ function Login() {
     try {
       setLoading(true);
       setError("");
+      setErrorCode("");
 
       const response = await loginUser(identifier, password);
       login(response.user);
 
-      if (response.user.role === "ADMIN") {
-        navigate("/admin/dashboard");
-      } else if (response.user.role === "FACULTY") {
-        navigate("/faculty/dashboard");
-      } else if (response.user.role === "STUDENT") {
-        navigate("/student/dashboard");
+      if (response.requiresPasswordChange || response.user?.mustChangePassword) {
+        navigate("/change-password");
+        return;
+      }
+
+      const targetPath = getDashboardPathByRole(response.user?.role);
+      if (targetPath) {
+        navigate(targetPath);
       } else {
         setError("Invalid user role.");
       }
     } catch (error) {
+      setErrorCode(error.response?.data?.code || "");
       setError(
         error.response?.data?.message || "Unable to login. Please try again.",
       );
@@ -384,7 +390,19 @@ function Login() {
               >
                 {loading ? "Signing in..." : "Login"}
               </button>
-              {error && <p className="text-sm text-red-600">{error}</p>}
+              {error && (
+                <div className="mt-3 text-sm text-red-600">
+                  <p>{error}</p>
+                  {errorCode === "TEMP_PASSWORD_EXPIRED" && (
+                    <Link
+                      to="/forgot-password?mode=activation"
+                      className="mt-1 inline-block font-semibold text-blue-700 hover:underline"
+                    >
+                      Request fresh activation credentials
+                    </Link>
+                  )}
+                </div>
+              )}
             </form>
           </div>
         </div>

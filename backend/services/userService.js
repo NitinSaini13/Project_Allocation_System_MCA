@@ -28,6 +28,9 @@ export const createUser = async ({
     role,
     section = null,
     password = "",
+    tempPasswordHash = null,
+    tempPasswordExpiresAt = null,
+    mustChangePassword = false,
     createdBy = null
 }) => {
     if (!name || !email || !collegeId || !role) {
@@ -61,18 +64,27 @@ export const createUser = async ({
     const hasInitialPassword = typeof password === "string" && password.length > 0;
     const passwordHash = hasInitialPassword ? await hashUserPassword(password) : null;
     const accountStatus = hasInitialPassword ? "ACTIVE" : "PENDING_ACTIVATION";
+    const resolvedTempHash = hasInitialPassword ? null : tempPasswordHash || null;
+    const resolvedTempExpiresAt = hasInitialPassword ? null : tempPasswordExpiresAt || null;
+    const resolvedMustChangePassword = hasInitialPassword
+        ? false
+        : Boolean(mustChangePassword || resolvedTempHash);
 
     try {
         const [result] = await db.execute(
             `INSERT INTO users
-                (name, email, college_id, password_hash, role,
+                (name, email, college_id, password_hash, temp_password_hash,
+                 temp_password_expires_at, must_change_password, role,
                  account_status, section, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 normalizedName,
                 normalizedEmail,
                 normalizedCollegeId,
                 passwordHash,
+                resolvedTempHash,
+                resolvedTempExpiresAt,
+                resolvedMustChangePassword,
                 normalizedRole,
                 accountStatus,
                 normalizedRole === "STUDENT" ? normalizedSection : null,
@@ -88,7 +100,9 @@ export const createUser = async ({
             role: normalizedRole,
             section: normalizedRole === "STUDENT" ? normalizedSection : null,
             accountStatus,
-            hasPassword: hasInitialPassword
+            hasPassword: hasInitialPassword,
+            hasTempPassword: Boolean(resolvedTempHash),
+            tempPasswordExpiresAt: resolvedTempExpiresAt
         };
 
     } catch (error) {

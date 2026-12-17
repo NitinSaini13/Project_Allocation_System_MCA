@@ -526,18 +526,6 @@ const runMigrations = async () => {
         );
         await connection.query(await fs.readFile(logsMigrationPath, "utf8"));
 
-        const sdgSeedPath = path.resolve(
-            __dirname,
-            "../db/migrations/009_seed_sdg_tags.sql"
-        );
-        await connection.query(await fs.readFile(sdgSeedPath, "utf8"));
-
-        const projectSdgTagsPath = path.resolve(
-            __dirname,
-            "../db/migrations/010_project_sdg_tags.sql"
-        );
-        await connection.query(await fs.readFile(projectSdgTagsPath, "utf8"));
-
         const [tables] = await connection.query("SHOW TABLES");
         const tableNames = tables.map((row) => Object.values(row)[0]);
         console.log(`Migration succeeded on '${dbName}'. Tables (${tableNames.length}):`);

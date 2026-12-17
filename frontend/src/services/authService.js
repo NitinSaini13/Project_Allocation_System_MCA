@@ -51,6 +51,19 @@ export const loginUser = async (identifier, password) => {
     return response.data;
 };
 
+// Complete mandatory first-login password change
+export const changePassword = async (payload) => {
+    const response = await api.post("/auth/change-password", payload);
+
+    if (response.data?.csrfToken) {
+        csrfToken = response.data.csrfToken;
+    } else {
+        await getCsrfToken();
+    }
+
+    return response.data;
+};
+
 // Logout
 export const logoutUser = async () => {
     const response = await api.post("/auth/logout");
