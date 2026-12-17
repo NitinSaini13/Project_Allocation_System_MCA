@@ -806,6 +806,7 @@ export const submitAlumniProjectIdea = async (req, res) => {
             description,
             category_id,
             sdg_id,
+            sdg_ids,
             domain_id,
             custom_domain,
             difficulty,
@@ -828,7 +829,10 @@ export const submitAlumniProjectIdea = async (req, res) => {
         const hasValidDomain =
             (domain_id && domain_id !== "OTHER") ||
             (custom_domain && String(custom_domain).trim());
-        if (!category_id || !sdg_id || !hasValidDomain) {
+        const hasSdg =
+            (Array.isArray(sdg_ids) && sdg_ids.length > 0) ||
+            (sdg_id !== undefined && sdg_id !== null && sdg_id !== "");
+        if (!category_id || !hasSdg || !hasValidDomain) {
             return res.status(400).json({
                 success: false,
                 message: "Category, SDG and Domain are required."
@@ -841,6 +845,7 @@ export const submitAlumniProjectIdea = async (req, res) => {
             description,
             category_id,
             sdg_id,
+            sdg_ids,
             domain_id,
             custom_domain,
             difficulty,

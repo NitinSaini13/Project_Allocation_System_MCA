@@ -80,6 +80,37 @@ export function formatStatusLabel(value, fallback = "Unknown") {
         .join(" ");
 }
 
+// Formats an SDG as "<code> – <name>", e.g. "SDG 5 – Gender Equality".
+// Accepts lookup-tag objects ({ code, name }) and project rows
+// ({ sdg_code, sdg_name }). Returns "" when nothing is available.
+export function formatSdgLabel(sdg) {
+    if (!sdg) return "";
+    const code = sdg.code ?? sdg.sdg_code;
+    const name = sdg.name ?? sdg.sdg_name;
+    if (code && name) return `${code} – ${name}`;
+    return code || name || "";
+}
+
+// Joins an SDG list into a display string.
+// Accepts: an array of {id, code, name}, a project row with `.sdgs`,
+// or a single-SDG project row ({sdg_id, sdg_code, sdg_name}).
+// `codesOnly: true` yields "SDG 3, SDG 7" instead of full labels.
+export function formatSdgList(source, { codesOnly = false } = {}) {
+    let list = [];
+    if (Array.isArray(source)) {
+        list = source;
+    } else if (Array.isArray(source?.sdgs) && source.sdgs.length > 0) {
+        list = source.sdgs;
+    } else if (source && (source.sdg_id || source.sdg_code || source.sdg_name)) {
+        list = [{ id: source.sdg_id, code: source.sdg_code, name: source.sdg_name }];
+    }
+
+    const parts = list
+        .map((item) => (codesOnly ? item?.code || "" : formatSdgLabel(item)))
+        .filter(Boolean);
+    return [...new Set(parts)].join(", ");
+}
+
 export function isSmallMilestone(milestone) {
     return (
         Boolean(milestone?.isMinor) ||

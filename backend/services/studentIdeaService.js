@@ -49,7 +49,15 @@ const validateIdeaPayload = (payload = {}) => {
     const proposedSolution = String(payload.proposedSolution ?? payload.proposed_solution ?? "").trim();
     const expectedOutcome = String(payload.expectedOutcome ?? payload.expected_outcome ?? "").trim();
     const categoryId = payload.category_id ?? payload.categoryId;
-    const sdgId = payload.sdg_id ?? payload.sdgId;
+    // Student ideas keep a single primary SDG; sdg_ids is accepted for
+    // forward-compat and normalized to the same list project_ideas uses.
+    const sdgIdsRaw = Array.isArray(payload.sdg_ids) && payload.sdg_ids.length > 0
+        ? payload.sdg_ids
+        : [payload.sdg_id ?? payload.sdgId];
+    const sdgIds = [...new Set(
+        sdgIdsRaw.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)
+    )].slice(0, 17);
+    const sdgId = sdgIds[0];
     const domainId = payload.domain_id ?? payload.domainId;
     const customDomain = String(payload.custom_domain ?? payload.customDomain ?? "").trim();
     const difficulty = String(payload.difficulty || "INTERMEDIATE").trim().toUpperCase();
@@ -89,6 +97,7 @@ const validateIdeaPayload = (payload = {}) => {
         proposedSolution,
         categoryId: Number(categoryId),
         sdgId: Number(sdgId),
+        sdgIds,
         domainId,
         customDomain,
         difficulty,
@@ -297,7 +306,9 @@ export const createStudentIdea = async ({ studentUserId, payload }) => {
         }
 
         await verifyActiveLookupTag(connection, clean.categoryId, "CATEGORY", "Category");
-        await verifyActiveLookupTag(connection, clean.sdgId, "SDG", "SDG");
+        for (const sdgId of clean.sdgIds) {
+            await verifyActiveLookupTag(connection, sdgId, "SDG", "SDG");
+        }
         const resolvedDomainId = await resolveOrCreateDomainId(
             connection,
             clean.domainId,
@@ -359,6 +370,16 @@ export const createStudentIdea = async ({ studentUserId, payload }) => {
             ]
         );
 
+        // Mirror the full SDG set onto the linked browseable project.
+        if (clean.sdgIds.length > 0) {
+            const sdgValues = clean.sdgIds.map(() => "(?, ?)").join(", ");
+            const sdgParams = clean.sdgIds.flatMap((id) => [linkedProjectId, id]);
+            await connection.execute(
+                `INSERT IGNORE INTO project_sdg_tags (project_id, sdg_id) VALUES ${sdgValues}`,
+                sdgParams
+            );
+        }
+
         await connection.commit();
         if (clean.domainId === "OTHER") {
             invalidateLookupTagsCache();
@@ -383,9 +404,10 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
         await connection.beginTransaction();
 
         const [rows] = await connection.execute(
-            `SELECT id, student_id, project_id
-             FROM student_project_ideas
-             WHERE id = ? AND deleted_at IS NULL
+            `SELECT spi.id, spi.student_id, spi.project_id, pi.sdg_id AS projectPrimarySdgId
+             FROM student_project_ideas spi
+             LEFT JOIN project_ideas pi ON pi.id = spi.project_id
+             WHERE spi.id = ? AND spi.deleted_at IS NULL
              LIMIT 1 FOR UPDATE`,
             [Number(ideaId)]
         );
@@ -414,7 +436,9 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
         }
 
         await verifyActiveLookupTag(connection, clean.categoryId, "CATEGORY", "Category");
-        await verifyActiveLookupTag(connection, clean.sdgId, "SDG", "SDG");
+        for (const sdgId of clean.sdgIds) {
+            await verifyActiveLookupTag(connection, sdgId, "SDG", "SDG");
+        }
         const resolvedDomainId = await resolveOrCreateDomainId(
             connection,
             clean.domainId,
@@ -484,6 +508,28 @@ export const updateStudentIdea = async ({ ideaId, studentUserId, payload }) => {
                     `INSERT INTO project_tech_tags (project_id, tech_name) VALUES ${tagValues}`,
                     tagParams
                 );
+            }
+
+            // Only rewrite project_sdg_tags when the student actually changed
+            // the SDG — otherwise Admin/Faculty-added SDGs must be preserved.
+            const projectPrimarySdgId = rows[0].projectPrimarySdgId;
+            const studentChangedSdg =
+                projectPrimarySdgId === null || projectPrimarySdgId === undefined
+                    ? true
+                    : clean.sdgId !== Number(projectPrimarySdgId);
+            if (studentChangedSdg) {
+                await connection.execute(
+                    `DELETE FROM project_sdg_tags WHERE project_id = ?`,
+                    [linkedProjectId]
+                );
+                if (clean.sdgIds.length > 0) {
+                    const sdgValues = clean.sdgIds.map(() => "(?, ?)").join(", ");
+                    const sdgParams = clean.sdgIds.flatMap((id) => [linkedProjectId, id]);
+                    await connection.execute(
+                        `INSERT INTO project_sdg_tags (project_id, sdg_id) VALUES ${sdgValues}`,
+                        sdgParams
+                    );
+                }
             }
         }
 

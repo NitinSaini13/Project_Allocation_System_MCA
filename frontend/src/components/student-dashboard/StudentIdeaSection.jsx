@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Eye, Pencil, X } from "lucide-react";
 import TagInput from "../project-ideas/TagInput";
 import { submitStudentIdea, updateStudentIdea } from "../../services/studentIdeaService";
+import { formatSdgLabel } from "../../utils/formatLabel";
 
 const inputClass =
     "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700 outline-none transition focus:border-[#23418F] focus:ring-2 focus:ring-blue-100";
@@ -166,10 +167,10 @@ export default function StudentIdeaSection({
         }
     };
 
-    const selectOptions = (items) =>
+    const selectOptions = (items, formatLabel = (item) => item.name) =>
         (items || []).map((item) => (
             <option key={item.id} value={item.id}>
-                {item.name}
+                {formatLabel(item)}
             </option>
         ));
 
@@ -275,7 +276,7 @@ export default function StudentIdeaSection({
                                     className={inputClass}
                                 >
                                     <option value="">Select SDG</option>
-                                    {selectOptions(lookups.sdgs)}
+                                    {selectOptions(lookups.sdgs, formatSdgLabel)}
                                 </select>
                                 {errors.sdg_id && (
                                     <p className="mt-1 text-[11px] text-red-600">

@@ -1,9 +1,11 @@
 import { Search } from "lucide-react";
 
+import { formatSdgLabel } from "../../utils/formatLabel";
+
 const selectClass =
     "h-10 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700 outline-none transition focus:border-[#23418F] focus:ring-2 focus:ring-blue-100";
 
-function FilterSelect({ label, value, onChange, options }) {
+function FilterSelect({ label, value, onChange, options, formatOption }) {
     return (
         <label className="flex flex-col gap-1">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -17,7 +19,7 @@ function FilterSelect({ label, value, onChange, options }) {
                 <option value="">All {label}s</option>
                 {options.map((option) => (
                     <option key={option.id} value={option.id}>
-                        {option.name}
+                        {formatOption ? formatOption(option) : option.name}
                     </option>
                 ))}
             </select>
@@ -87,7 +89,7 @@ function ProjectFilters({
                     <option value="">SDG: All</option>
                     {(lookups.sdgs || []).map((opt) => (
                         <option key={opt.id} value={opt.id}>
-                            SDG: {opt.code || opt.name}
+                            {formatSdgLabel(opt)}
                         </option>
                     ))}
                 </select>
@@ -171,6 +173,7 @@ function ProjectFilters({
                 value={filters.sdg_id}
                 onChange={(v) => onFilterChange("sdg_id", v)}
                 options={lookups.sdgs}
+                formatOption={formatSdgLabel}
             />
             <FilterSelect
                 label="Domain"
